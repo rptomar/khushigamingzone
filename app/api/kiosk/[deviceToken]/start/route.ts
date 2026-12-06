@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
 import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
-import { and, eq } from "drizzle-orm";
-import { db, customers, memberships } from "@/lib/db";
 import { z } from "zod";
 
-const startSessionSchema = z.object({
-  phone: z.string().min(10).max(15),
-  customerName: z.string().optional(),
-  planId: z.string().optional(),
-  planName: z.string().optional(),
-});
+const startSessionSchema = z
+  .object({
+    phone: z.string().optional(),
+    vipCode: z.string().optional(),
+    customerName: z.string().optional(),
+    planId: z.string().optional(),
+    planName: z.string().optional(),
+  })
+  .refine((d) => Boolean((d.phone && d.phone.replace(/\D/g, "").length >= 10) || d.vipCode?.trim()), {
+    message: "Provide either a valid 10-digit mobile number or a VIP Unique ID",
+  });
 
 export async function POST(
   req: Request,
@@ -21,7 +24,10 @@ export async function POST(
     const parsed = startSessionSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid start parameters" }, { status: 400 });
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid start parameters" },
+        { status: 400 }
+      );
     }
 
     const device = await resolveDeviceByToken(deviceToken);
@@ -31,40 +37,10 @@ export async function POST(
 
     const scoped = getScopedDb(device.tenantId);
 
-    // If customer chose VIP Membership, validate they actually have an active pass with minutes
-    if (parsed.data.planName?.toLowerCase().includes("membership")) {
-      const normalizedPhone = parsed.data.phone.replace(/\D/g, "").slice(-10);
-      const [cust] = await db
-        .select()
-        .from(customers)
-        .where(and(eq(customers.tenantId, device.tenantId), eq(customers.phone, normalizedPhone)))
-        .limit(1);
-
-      const [mem] = cust
-        ? await db
-            .select()
-            .from(memberships)
-            .where(
-              and(
-                eq(memberships.tenantId, device.tenantId),
-                eq(memberships.customerId, cust.id),
-                eq(memberships.status, "active")
-              )
-            )
-            .limit(1)
-        : [];
-
-      if (!mem || mem.endsAt.getTime() <= Date.now() || mem.includedMinutes <= mem.usedMinutes) {
-        return NextResponse.json(
-          { error: "No active VIP membership pass with remaining hours found for this number. Please pick Standard Hourly." },
-          { status: 400 }
-        );
-      }
-    }
-
     const session = await scoped.startSession({
       resourceId: device.resourceId,
       customerPhone: parsed.data.phone,
+      vipCode: parsed.data.vipCode,
       customerName: parsed.data.customerName,
       planId: parsed.data.planId,
       planName: parsed.data.planName,
@@ -76,8 +52,13 @@ export async function POST(
     const msg = err?.message || "Failed to start session";
     const isConflict =
       msg.includes("no longer available") ||
-      msg.includes("currently") ||
-      msg.includes("No active VIP");
-    return NextResponse.json({ error: msg }, { status: isConflict ? 409 : 500 });
+      msg.includes("currently");
+    const isBadRequest =
+      msg.includes("VIP") ||
+      msg.includes("mobile");
+    return NextResponse.json(
+      { error: msg },
+      { status: isConflict ? 409 : isBadRequest ? 400 : 500 }
+    );
   }
 }

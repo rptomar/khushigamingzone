@@ -10,6 +10,7 @@ export async function GET() {
     if (auth.errorResponse) return auth.errorResponse;
 
     const scoped = getScopedDb(auth.tenantId);
+    await scoped.checkBreakAndOverdueAnomalies();
     const alertList = await scoped.getAlerts();
 
     return NextResponse.json({ alerts: alertList });

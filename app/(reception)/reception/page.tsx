@@ -20,7 +20,19 @@ import {
   ShieldAlert,
   User,
   FileText,
+  QrCode,
+  Coffee,
+  Calendar,
+  Clock,
+  CheckCircle2,
 } from "lucide-react";
+
+function formatCountdown(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 export default function ReceptionBoardPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -30,6 +42,7 @@ export default function ReceptionBoardPage() {
   // Live short-polling (3s) for the real-time reception board
   const { data, mutate, isReconnecting } = useLive<{
     tables: any[];
+    bookings?: any[];
     summary: {
       todayTotalPaise: number;
       todayCashPaise: number;
@@ -37,10 +50,13 @@ export default function ReceptionBoardPage() {
       activeTablesCount: number;
       totalTablesCount: number;
       stoppingRequestsCount: number;
+      breakOverdueCount?: number;
+      unpaidOverdueCount?: number;
     };
   }>("/api/reception", { refreshInterval: 3000 });
 
   const tables = data?.tables || [];
+  const bookings = data?.bookings || [];
   const summary = data?.summary || {
     todayTotalPaise: 0,
     todayCashPaise: 0,
@@ -48,7 +64,15 @@ export default function ReceptionBoardPage() {
     activeTablesCount: 0,
     totalTablesCount: 0,
     stoppingRequestsCount: 0,
+    breakOverdueCount: 0,
+    unpaidOverdueCount: 0,
   };
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   // Sound cue on new stop request
   useEffect(() => {
@@ -74,9 +98,30 @@ export default function ReceptionBoardPage() {
   // Payment Confirmation Modal
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [activePaymentInvoice, setActivePaymentInvoice] = useState<any>(null);
+  const [activePaymentQrUrl, setActivePaymentQrUrl] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "upi" | "card" | "wallet">("upi");
   const [paymentReason, setPaymentReason] = useState("");
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
+  const [checkingInBookingId, setCheckingInBookingId] = useState<string | null>(null);
+
+  const handleCheckInBooking = async (bookingId: string, bookingCode: string) => {
+    setCheckingInBookingId(bookingId);
+    try {
+      const res = await fetch("/api/reception/checkin-booking", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId }),
+      });
+      const resData = await res.json();
+      if (!res.ok) throw new Error(resData.error || "Check-in failed");
+      toast.success(`Checked in ${bookingCode}! Session timer started.`);
+      mutate();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to check in booking");
+    } finally {
+      setCheckingInBookingId(null);
+    }
+  };
 
   // Confirm Stop loading state (prevents duplicate invoice clicks)
   const [confirmingSessionId, setConfirmingSessionId] = useState<string | null>(null);
@@ -290,8 +335,90 @@ export default function ReceptionBoardPage() {
         </div>
       )}
 
+      {/* CRITICAL OVERDUE (30m+) / BREAK OVERTIME (10m+) BANNERS */}
+      {(summary.unpaidOverdueCount || 0) > 0 && (
+        <div className="w-full bg-rose-600 text-white font-bold px-6 py-2.5 flex items-center justify-between shadow-lg animate-pulse">
+          <div className="flex items-center gap-3 text-xs sm:text-sm">
+            <ShieldAlert className="w-5 h-5 shrink-0" />
+            <span>
+              CRITICAL PAYMENT OVERDUE: {summary.unpaidOverdueCount} unpaid bill(s) exceeded the 30-minute deadline! Owner Alert sent.
+            </span>
+          </div>
+          <Link href="/owner/alerts" className="text-xs underline font-mono shrink-0">
+            View Owner Alerts
+          </Link>
+        </div>
+      )}
+
+      {(summary.breakOverdueCount || 0) > 0 && (
+        <div className="w-full bg-orange-600/90 text-white font-bold px-6 py-2 flex items-center justify-between text-xs sm:text-sm">
+          <div className="flex items-center gap-2">
+            <Coffee className="w-4 h-4 shrink-0" />
+            <span>
+              {summary.breakOverdueCount} paused table(s) exceeded the 10-minute free break limit — overtime billing resumed automatically.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Main Board Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-6">
+        {/* Paid Home Bookings Queue */}
+        {bookings.filter((b: any) => b.status === "confirmed").length > 0 && (
+          <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/30 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-cyan-400" />
+                Advance-Paid Home Bookings Ready for Check-In (
+                {bookings.filter((b: any) => b.status === "confirmed").length})
+              </h2>
+              <span className="text-[11px] text-slate-400">Reserved via Customer Portal</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {bookings
+                .filter((b: any) => b.status === "confirmed")
+                .map((b: any) => (
+                  <div
+                    key={b.id}
+                    className="p-3 rounded-xl bg-black/40 border border-white/[0.08] flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-cyan-300">
+                          {b.bookingCode}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
+                          Adv Paid {formatPaise(b.advancePaise)}
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-white truncate mt-1">
+                        {b.resourceName} • {b.customerName} (+91 {b.customerPhone})
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        Slot:{" "}
+                        {new Date(b.slotStart).toLocaleString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}{" "}
+                        ({b.durationMinutes}m)
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={checkingInBookingId === b.id}
+                      onClick={() => handleCheckInBooking(b.id, b.bookingCode)}
+                      className="text-xs font-bold shrink-0 bg-cyan-600 hover:bg-cyan-500 text-white"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                      {checkingInBookingId === b.id ? "Starting..." : "Check In"}
+                    </Button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
         {/* Game Filter Bar & Table Counts */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
@@ -374,10 +501,56 @@ export default function ReceptionBoardPage() {
                           Flag: Staff Manual Walk-in
                         </span>
                       )}
+
+                      {table.session.status === "paused" && (
+                        <div
+                          className={`mt-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono flex items-center justify-between ${
+                            table.isBreakOverdue
+                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold"
+                              : "bg-amber-500/10 text-amber-300 border border-amber-500/30"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1">
+                            <Coffee className="w-3 h-3" />
+                            {table.isBreakOverdue ? "BREAK TIME OVER" : "Break (10m Max)"}
+                          </span>
+                          <span>
+                            {table.isBreakOverdue
+                              ? "OVERTIME"
+                              : formatCountdown(table.breakRemainingSeconds ?? 600)}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="mt-3 p-3 rounded-xl bg-white/[0.02] border border-white/[0.04] text-xs text-slate-500">
                       Table currently vacant. Tap Start to assign.
+                    </div>
+                  )}
+
+                  {/* 30-Minute Payment Deadline Indicator on Awaiting Payment Cards */}
+                  {isAwaitingPay && table.invoice?.issuedAt && (
+                    <div
+                      className={`mt-3 px-3 py-1.5 rounded-xl border text-[11px] font-mono flex items-center justify-between ${
+                        nowMs - new Date(table.invoice.issuedAt).getTime() > 30 * 60 * 1000
+                          ? "bg-rose-500/20 border-rose-500 text-rose-300 font-bold animate-pulse"
+                          : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        {nowMs - new Date(table.invoice.issuedAt).getTime() > 30 * 60 * 1000
+                          ? "OVERDUE (>30m) • Owner Alerted"
+                          : "Payment Deadline (30m)"}
+                      </span>
+                      <span>
+                        {nowMs - new Date(table.invoice.issuedAt).getTime() > 30 * 60 * 1000
+                          ? "OVERDUE"
+                          : formatCountdown(
+                              (new Date(table.invoice.issuedAt).getTime() + 30 * 60 * 1000 - nowMs) /
+                                1000
+                            )}
+                      </span>
                     </div>
                   )}
 
@@ -457,17 +630,20 @@ export default function ReceptionBoardPage() {
                   )}
 
                   {isAwaitingPay && (
-                    <div className="w-full flex gap-2">
+                    <div className="w-full flex gap-1.5">
                       <Button
                         size="sm"
                         onClick={() => {
                           setActivePaymentInvoice(table.invoice);
+                          setActivePaymentQrUrl(table.upiQrDataUrl || null);
                           setPaymentMethod("upi");
                           setPaymentModalOpen(true);
                         }}
-                        className="flex-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-500"
+                        className="flex-1 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 gap-1"
+                        title="Show UPI QR & Confirm UPI Payment"
                       >
-                        <span>Paid UPI</span>
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>UPI QR</span>
                       </Button>
 
                       <Button
@@ -475,12 +651,13 @@ export default function ReceptionBoardPage() {
                         variant="secondary"
                         onClick={() => {
                           setActivePaymentInvoice(table.invoice);
+                          setActivePaymentQrUrl(table.upiQrDataUrl || null);
                           setPaymentMethod("cash");
                           setPaymentModalOpen(true);
                         }}
                         className="flex-1 text-xs font-bold"
                       >
-                        <span>Paid Cash</span>
+                        <span>Cash</span>
                       </Button>
 
                       {table.invoice?.id && (
@@ -604,6 +781,21 @@ export default function ReceptionBoardPage() {
                   Invoice #{activePaymentInvoice.invoiceNo} (Includes {activePaymentInvoice.gstRate || 18}% GST)
                 </span>
               </div>
+
+              {/* Dynamic UPI QR Code on Reception Desk Modal */}
+              {paymentMethod === "upi" && activePaymentQrUrl && (
+                <div className="p-4 rounded-2xl bg-white flex flex-col items-center text-center shadow-xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={activePaymentQrUrl}
+                    alt="Reception UPI QR Code"
+                    className="w-44 h-44 object-contain"
+                  />
+                  <span className="mt-1.5 text-[11px] font-bold text-slate-800 font-mono">
+                    Customer Scan & Pay • GPay / PhonePe / Paytm
+                  </span>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">

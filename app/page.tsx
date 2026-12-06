@@ -93,13 +93,23 @@ export default function MarketingLandingPage() {
           </nav>
 
           <div className="flex items-center gap-3">
+            <Link href="/customer">
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10"
+              >
+                Customer Portal
+              </Button>
+            </Link>
+
             <Link href="/login">
               <Button
                 variant="ghost"
                 size="sm"
                 className="text-xs text-slate-300 hover:text-white hover:bg-white/[0.05]"
               >
-                Staff Login
+                Staff / VIP Login
               </Button>
             </Link>
 
@@ -169,15 +179,26 @@ export default function MarketingLandingPage() {
 
           {/* Subtitle */}
           <p className="mt-6 text-base sm:text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
-            Paper notebooks and unrecorded games steal money from your gaming zone every day. Ps07 Gaming Arena OS replaces notebooks with touch kiosks, OTP logins, dynamic UPI QR billing, and remote owner telemetrics.
+            Paper notebooks and unrecorded games steal money from your gaming zone every day. Ps07 Gaming Arena OS replaces notebooks with instant touch kiosks, VIP Unique ID passes, dynamic UPI QR billing, online home bookings, and remote owner telemetrics.
           </p>
 
           {/* Hero CTAs */}
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <a href="#interactive-demo">
+            <Link href="/customer">
               <Button
                 size="lg"
-                className="w-full sm:w-auto h-12 px-8 bg-violet-600 hover:bg-violet-500 text-white font-bold text-sm gap-2 shadow-xl shadow-violet-950/60"
+                className="w-full sm:w-auto h-12 px-8 bg-gradient-to-r from-cyan-600 to-violet-600 hover:from-cyan-500 hover:to-violet-500 text-white font-bold text-sm gap-2 shadow-xl shadow-violet-950/60"
+              >
+                <span>Book Table / VIP Portal</span>
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </Link>
+
+            <a href="#interactive-demo">
+              <Button
+                variant="outline"
+                size="lg"
+                className="w-full sm:w-auto h-12 px-8 border-white/10 hover:bg-white/[0.05] text-white font-bold text-sm gap-2"
               >
                 <Play className="w-4 h-4 fill-white" />
                 <span>Try Interactive Demo</span>

@@ -575,6 +575,7 @@ async function runSeed() {
         customerId: "cust-1",
         planId: "plan-vip-gold-30",
         name: "VIP Gold Snooker Pass (30 Hours)",
+        vipCode: "PS07-VIP-1001",
         startsAt: new Date(now.getTime() - 12 * 86400000),
         endsAt: new Date(now.getTime() + 18 * 86400000),
         includedMinutes: 1800,
@@ -587,6 +588,7 @@ async function runSeed() {
         customerId: "cust-5",
         planId: "plan-pool-pro-20",
         name: "8-Ball Pool Master Pass (20 Hours)",
+        vipCode: "PS07-VIP-1002",
         startsAt: new Date(now.getTime() - 25 * 86400000),
         endsAt: new Date(now.getTime() + 4 * 86400000), // expiring soon
         includedMinutes: 1200,
@@ -599,6 +601,7 @@ async function runSeed() {
         customerId: "cust-4",
         planId: "plan-ps5-weekend-15",
         name: "PS5 Lounge Gamer Pass (15 Hours)",
+        vipCode: "PS07-VIP-1003",
         startsAt: new Date(now.getTime() - 10 * 86400000),
         endsAt: new Date(now.getTime() + 20 * 86400000),
         includedMinutes: 900,

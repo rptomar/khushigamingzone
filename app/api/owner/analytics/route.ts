@@ -15,6 +15,9 @@ export async function GET() {
     const tenantId = auth.tenantId;
     const scoped = getScopedDb(tenantId);
 
+    // Run real-time break (10m) & unpaid invoice (30m) checks before loading dashboard alerts
+    await scoped.checkBreakAndOverdueAnomalies();
+
     const [resourceList, activeAlerts, activeMemberships] = await Promise.all([
       scoped.getResources(),
       scoped.getAlerts(false),

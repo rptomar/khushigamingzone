@@ -214,3 +214,48 @@ export function computeCharge(input: ComputeChargeInput): ComputeChargeResult {
     minChargeApplied,
   };
 }
+
+export interface MembershipPlanPackage {
+  id: string;
+  name: string;
+  includedHours: number;
+  pricePaise: number;
+  validityDays: number;
+  gameType: string;
+}
+
+export const AVAILABLE_MEMBERSHIP_PLANS: MembershipPlanPackage[] = [
+  {
+    id: "plan-vip-gold-30",
+    name: "VIP Gold Snooker Pass (30 Hours)",
+    includedHours: 30,
+    pricePaise: 600000,
+    validityDays: 60,
+    gameType: "snooker",
+  },
+  {
+    id: "plan-pool-pro-20",
+    name: "8-Ball Pool Master Pass (20 Hours)",
+    includedHours: 20,
+    pricePaise: 350000,
+    validityDays: 45,
+    gameType: "pool",
+  },
+  {
+    id: "plan-ps5-weekend-15",
+    name: "PS5 Lounge Gamer Pass (15 Hours)",
+    includedHours: 15,
+    pricePaise: 250000,
+    validityDays: 30,
+    gameType: "ps5",
+  },
+  {
+    id: "plan-starter-pack-10",
+    name: "All-Rounder Starter Pack (10 Hours)",
+    includedHours: 10,
+    pricePaise: 180000,
+    validityDays: 30,
+    gameType: "all",
+  },
+];
+

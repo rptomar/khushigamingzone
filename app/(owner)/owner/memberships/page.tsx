@@ -17,6 +17,8 @@ import {
   Tag,
   ShieldCheck,
   ChevronRight,
+  Copy,
+  KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,10 +66,11 @@ export default function MembershipsPage() {
         }),
       });
 
-      if (!res.ok) throw new Error("Failed to issue membership pass");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to issue membership pass");
 
-      toast.success("VIP Membership Pass Issued!", {
-        description: `Successfully activated for +91 ${customerPhone}.`,
+      toast.success(`VIP Pass Issued • ID: ${data.membership?.vipCode || "Generated"}`, {
+        description: `Share Unique ID ${data.membership?.vipCode} with +91 ${customerPhone} for kiosk & portal access.`,
       });
       setIssueModalOpen(false);
       setCustomerPhone("");
@@ -180,7 +183,7 @@ export default function MembershipsPage() {
             <Crown className="w-4 h-4 text-amber-400" />
             Active Customer Passes ({activeCount})
           </h2>
-          <span className="text-xs text-slate-400">Auto-deducted at Kiosk</span>
+          <span className="text-xs text-slate-400">Requires VIP Unique ID at Kiosk (anti-misuse lock)</span>
         </div>
 
         {isLoading && !data ? (
@@ -233,6 +236,23 @@ export default function MembershipsPage() {
                   </div>
 
                   <div className="p-3 rounded-xl bg-black/40 border border-white/[0.05] space-y-2">
+                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06]">
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono text-amber-300 font-bold">
+                        <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                        <span>{m.vipCode}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(m.vipCode);
+                          toast.success(`Copied VIP ID: ${m.vipCode}`);
+                        }}
+                        className="px-2 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[10px] text-slate-300 flex items-center gap-1 transition-colors"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy ID
+                      </button>
+                    </div>
                     <div className="text-xs font-semibold text-slate-300 truncate">
                       {m.name}
                     </div>

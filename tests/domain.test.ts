@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { paiseToRupees, rupeesToPaise, computeGst, applyDiscount } from "../lib/domain/money";
-import { computeCharge, PricingPlanConfig } from "../lib/domain/pricing";
+import { computeCharge, PricingPlanConfig, AVAILABLE_MEMBERSHIP_PLANS } from "../lib/domain/pricing";
 import {
   validateSessionTransition,
   canTransition,
@@ -192,4 +192,44 @@ describe("Session State Machine", () => {
     expect(result.currentState).toBe("stopping");
   });
 });
+
+describe("Break Limits & VIP Membership Catalog", () => {
+  it("caps free break exclusion at 10 minutes (600s) so excess pause counts as play time", () => {
+    const start = new Date("2026-01-01T10:00:00Z");
+    const end = new Date("2026-01-01T10:25:00Z"); // 25 total minutes elapsed
+    const rawPauseSec = 15 * 60; // 15-minute break taken
+    const cappedPauseSec = Math.min(600, rawPauseSec); // 10-minute max free break
+
+    const plan: PricingPlanConfig = {
+      type: "hourly",
+      ratePaise: 30000,
+      minChargePaise: 5000,
+      billingIncrementMin: 15,
+      rounding: "up",
+      graceMin: 3,
+    };
+
+    const result = computeCharge({
+      plan,
+      startedAt: start,
+      endedAt: end,
+      pausedSec: cappedPauseSec,
+    });
+
+    // 25 mins total - 10 mins free break = 15 mins billable (5 mins break overtime billed!)
+    expect(result.rawMinutes).toBe(15);
+    expect(result.billableMinutes).toBe(15);
+    expect(result.subtotalPaise).toBe(7500);
+  });
+
+  it("provides valid positive-price VIP packages for online & kiosk issue", () => {
+    expect(AVAILABLE_MEMBERSHIP_PLANS.length).toBeGreaterThanOrEqual(4);
+    for (const pack of AVAILABLE_MEMBERSHIP_PLANS) {
+      expect(pack.includedHours).toBeGreaterThan(0);
+      expect(pack.pricePaise).toBeGreaterThan(0);
+      expect(pack.validityDays).toBeGreaterThan(0);
+    }
+  });
+});
+
 

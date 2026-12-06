@@ -7,10 +7,11 @@ import { KhushiLogo } from "@/components/premium/KhushiLogo";
 import { GlowCard } from "@/components/premium/GlowCard";
 import { LiveTimerRing } from "@/components/premium/LiveTimerRing";
 import { KeypadInput } from "@/components/premium/KeypadInput";
-import { OtpInput } from "@/components/premium/OtpInput";
 import { StatusPill } from "@/components/premium/StatusPill";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { formatPaise } from "@/lib/utils";
+import { playAlertChime } from "@/lib/audio/chime";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
 import {
@@ -27,9 +28,21 @@ import {
   Zap,
   FileText,
   Wrench,
+  KeyRound,
+  Phone,
+  Lock,
+  Coffee,
+  ShieldAlert,
 } from "lucide-react";
 
-type KioskStep = "idle" | "phone" | "otp" | "plan" | "running" | "stopping" | "payment" | "success";
+type KioskStep = "idle" | "identify" | "plan" | "running" | "stopping" | "payment" | "success";
+
+function formatCountdown(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 export default function KioskPage() {
   const params = useParams();
@@ -43,6 +56,14 @@ export default function KioskPage() {
     runningAmountPaise: number;
     invoice?: any;
     upiQrDataUrl?: string;
+    upiDeepLink?: string;
+    breakLimitSeconds?: number;
+    breakUsedSeconds?: number;
+    breakRemainingSeconds?: number;
+    isBreakOverdue?: boolean;
+    paymentDeadlineMinutes?: number;
+    paymentRemainingSeconds?: number | null;
+    isPaymentOverdue?: boolean;
   }>(`/api/kiosk/${deviceToken}`, { refreshInterval: 2500 });
 
   const resource = data?.resource;
@@ -52,15 +73,62 @@ export default function KioskPage() {
 
   // Local interactive flow states
   const [step, setStep] = useState<KioskStep>("idle");
+  const [loginMode, setLoginMode] = useState<"phone" | "vip">("phone");
   const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState("");
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
-  const [activeMembership, setActiveMembership] = useState<{ id: string; name: string; remainingMinutes: number } | null>(null);
+  const [vipCode, setVipCode] = useState("");
+  const [hasVipOnAccount, setHasVipOnAccount] = useState(false);
+  const [activeMembership, setActiveMembership] = useState<{
+    id: string;
+    vipCode?: string;
+    name: string;
+    remainingMinutes: number;
+  } | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<"hourly" | "membership">("hourly");
   const [submitting, setSubmitting] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [lastPaidInvoiceId, setLastPaidInvoiceId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const breakAlertedRef = useRef<boolean>(false);
+
+  // 1s ticker for live break countdown & 30-min payment countdown
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Compute real-time break remaining & payment remaining
+  const breakLimitSec = data?.breakLimitSeconds ?? 600;
+  const currentPauseLiveSec =
+    session?.status === "paused" && session?.lastPausedAt
+      ? Math.max(0, Math.floor((nowMs - new Date(session.lastPausedAt).getTime()) / 1000))
+      : 0;
+  const liveBreakUsedSec = (session?.pausedTotalSec || 0) + currentPauseLiveSec;
+  const liveBreakRemainingSec = Math.max(0, breakLimitSec - liveBreakUsedSec);
+  const liveIsBreakOverdue =
+    session?.status === "paused" && (Boolean(data?.isBreakOverdue) || liveBreakUsedSec > breakLimitSec);
+
+  const livePaymentRemainingSec =
+    invoice?.status === "issued" && invoice?.issuedAt
+      ? Math.max(
+          0,
+          Math.floor((new Date(invoice.issuedAt).getTime() + 30 * 60 * 1000 - nowMs) / 1000)
+        )
+      : data?.paymentRemainingSeconds ?? null;
+  const liveIsPaymentOverdue =
+    invoice?.status === "issued" &&
+    (Boolean(data?.isPaymentOverdue) ||
+      (invoice?.issuedAt ? nowMs - new Date(invoice.issuedAt).getTime() > 30 * 60 * 1000 : false));
+
+  useEffect(() => {
+    if (liveIsBreakOverdue && !breakAlertedRef.current) {
+      breakAlertedRef.current = true;
+      playAlertChime();
+      toast.error("Your 10-minute break time is over! Play timer has resumed.", { duration: 8000 });
+    } else if (session?.status !== "paused") {
+      breakAlertedRef.current = false;
+    }
+  }, [liveIsBreakOverdue, session?.status]);
 
   // Sync step with server session state
   useEffect(() => {
@@ -102,9 +170,10 @@ export default function KioskPage() {
     // Auto-reset to idle after 8 seconds as per brief
     successTimerRef.current = setTimeout(() => {
       setStep("idle");
+      setLoginMode("phone");
       setPhone("");
-      setOtp("");
-      setDevOtpHint(null);
+      setVipCode("");
+      setHasVipOnAccount(false);
       setActiveMembership(null);
       setSelectedPlan("hourly");
       mutate();
@@ -124,63 +193,50 @@ export default function KioskPage() {
     setPhone("");
   };
 
-  // 2. Request OTP
-  const handleRequestOtp = async () => {
-    if (phone.length !== 10) {
+  // 2. Direct Identification Lookup (NO OTP required)
+  const handleIdentifySubmit = async () => {
+    if (loginMode === "phone" && phone.length !== 10) {
       toast.error("Please enter a valid 10-digit mobile number");
       return;
     }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/otp/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, deviceToken }),
-      });
-      const resData = await res.json();
-      if (!res.ok) throw new Error(resData.error || "Failed to send OTP");
-
-      if (resData.devOtp) {
-        setDevOtpHint(resData.devOtp);
-      }
-      toast.success("OTP sent to your phone");
-      setStep("otp");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to send OTP");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // 3. Verify OTP
-  const handleVerifyOtp = async () => {
-    if (otp.length !== 6) {
-      toast.error("Please enter 6-digit OTP");
+    if (loginMode === "vip" && !vipCode.trim()) {
+      toast.error("Please enter your VIP Unique ID (e.g. PS07-VIP-1001)");
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/otp/verify", {
+      const res = await fetch(`/api/kiosk/${deviceToken}/lookup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, code: otp, deviceToken }),
+        body: JSON.stringify(
+          loginMode === "vip"
+            ? { mode: "vip", vipCode: vipCode.trim().toUpperCase() }
+            : { mode: "phone", phone }
+        ),
       });
       const resData = await res.json();
-      if (!res.ok) throw new Error(resData.error || "Invalid OTP code");
+      if (!res.ok) throw new Error(resData.error || "Verification failed");
 
-      setActiveMembership(resData.activeMembership || null);
-      toast.success("Phone verified!");
+      setHasVipOnAccount(Boolean(resData.hasVipOnAccount));
+      if (resData.mode === "vip" && resData.activeMembership) {
+        setActiveMembership(resData.activeMembership);
+        setSelectedPlan("membership");
+        toast.success(`VIP Pass Unlocked (${resData.activeMembership.vipCode})`);
+      } else {
+        setActiveMembership(null);
+        setSelectedPlan("hourly");
+        toast.success("Number confirmed! Choose your plan.");
+      }
       setStep("plan");
     } catch (err: any) {
-      toast.error(err.message || "OTP verification failed");
+      toast.error(err.message || "Could not verify details");
     } finally {
       setSubmitting(false);
     }
   };
 
-  // 4. Start Session
+  // 3. Start Session
   const handleStartSession = async () => {
     setSubmitting(true);
     try {
@@ -188,7 +244,8 @@ export default function KioskPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          phone,
+          phone: loginMode === "phone" ? phone : undefined,
+          vipCode: loginMode === "vip" ? vipCode.trim().toUpperCase() : undefined,
           planName: selectedPlan === "membership" ? "VIP Membership" : "Standard Hourly",
         }),
       });
@@ -331,7 +388,7 @@ export default function KioskPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setStep("phone")}
+                onClick={() => setStep("identify")}
                 className="group relative flex items-center justify-center gap-4 px-12 py-7 rounded-3xl bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 text-white font-extrabold text-2xl shadow-2xl shadow-violet-600/40 hover:shadow-violet-600/60 active:scale-95 transition-all duration-200 border border-white/20"
               >
                 <div className="p-3 rounded-2xl bg-white/20 group-hover:scale-110 transition-transform">
@@ -344,37 +401,104 @@ export default function KioskPage() {
             )}
 
             <p className="text-xs text-slate-400 max-w-md">
-              Instant login with your mobile number. Live automated per-minute billing.
+              Instant start with Mobile Number (Pay-Per-Play) or your secure VIP Unique ID — no OTP wait.
             </p>
           </div>
         )}
 
-        {/* STEP 2: PHONE ENTRY */}
-        {step === "phone" && (
-          <div className="w-full max-w-md space-y-6 animate-in zoom-in-95 duration-300 flex flex-col items-center">
-            <div className="text-center">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
-                Enter Mobile Number
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                We’ll send an instant 6-digit OTP to verify your session.
-              </p>
+        {/* STEP 2: IDENTIFY (MOBILE NO. OR VIP UNIQUE ID - NO OTP) */}
+        {step === "identify" && (
+          <div className="w-full max-w-md space-y-5 animate-in zoom-in-95 duration-300 flex flex-col items-center">
+            {/* Mode Switcher Tabs */}
+            <div className="w-full grid grid-cols-2 p-1.5 rounded-2xl bg-white/[0.04] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setLoginMode("phone")}
+                className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                  loginMode === "phone"
+                    ? "bg-violet-600 text-white shadow-lg"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Mobile Number</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginMode("vip")}
+                className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                  loginMode === "vip"
+                    ? "bg-amber-500 text-black shadow-lg"
+                    : "text-slate-400 hover:text-amber-300"
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>VIP Unique ID</span>
+              </button>
             </div>
 
-            {/* Large Digits Display */}
-            <div className="w-full p-4 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center gap-3">
-              <span className="text-xl font-bold text-slate-400 font-mono">+91</span>
-              <span className="text-3xl sm:text-4xl font-extrabold tracking-widest text-white font-[family-name:var(--font-mono)]">
-                {phone.padEnd(10, "•")}
-              </span>
-            </div>
+            {loginMode === "phone" ? (
+              <>
+                <div className="text-center">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
+                    Enter Mobile Number
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Instant hourly game start — no OTP needed. (VIP Passes require VIP Unique ID.)
+                  </p>
+                </div>
 
-            {/* Large Touch Keypad */}
-            <KeypadInput
-              onDigit={handlePhoneDigit}
-              onDelete={handlePhoneDelete}
-              onClear={handlePhoneClear}
-            />
+                {/* Large Digits Display */}
+                <div className="w-full p-4 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center gap-3">
+                  <span className="text-xl font-bold text-slate-400 font-mono">+91</span>
+                  <span className="text-3xl sm:text-4xl font-extrabold tracking-widest text-white font-[family-name:var(--font-mono)]">
+                    {phone.padEnd(10, "•")}
+                  </span>
+                </div>
+
+                <KeypadInput
+                  onDigit={handlePhoneDigit}
+                  onDelete={handlePhoneDelete}
+                  onClear={handlePhoneClear}
+                />
+              </>
+            ) : (
+              <>
+                <div className="text-center">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-display)]">
+                    Enter VIP Unique ID
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Protects your VIP Pass from misuse — no one can spend your pass with just your phone number.
+                  </p>
+                </div>
+
+                <div className="w-full p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block">
+                    Your Unique VIP Pass ID
+                  </label>
+                  <Input
+                    value={vipCode}
+                    onChange={(e) => setVipCode(e.target.value.toUpperCase())}
+                    placeholder="PS07-VIP-1001"
+                    className="h-14 text-center text-2xl font-mono font-extrabold tracking-wider bg-black/50 border-amber-500/40 text-white uppercase"
+                    autoFocus
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Format: PS07-VIP-XXXX</span>
+                    {vipCode && (
+                      <button
+                        type="button"
+                        onClick={() => setVipCode("")}
+                        className="text-rose-400 hover:underline font-semibold"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="w-full flex gap-3">
               <Button
@@ -389,60 +513,18 @@ export default function KioskPage() {
 
               <Button
                 size="lg"
-                onClick={handleRequestOtp}
-                disabled={phone.length !== 10 || submitting}
+                onClick={handleIdentifySubmit}
+                disabled={
+                  submitting ||
+                  (loginMode === "phone" ? phone.length !== 10 : !vipCode.trim())
+                }
                 className="flex-[2] font-bold text-base"
               >
-                {submitting ? "Sending OTP..." : "Get OTP &rarr;"}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 3: OTP VERIFICATION */}
-        {step === "otp" && (
-          <div className="w-full max-w-md space-y-6 animate-in zoom-in-95 duration-300 flex flex-col items-center">
-            <div className="text-center">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
-                Verify 6-Digit OTP
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Enter the verification code sent to <span className="font-mono text-white">+91 {phone}</span>
-              </p>
-            </div>
-
-            {devOtpHint && (
-              <div className="px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-bold">
-                Dev OTP Hint: {devOtpHint}
-              </div>
-            )}
-
-            <OtpInput value={otp} onChange={setOtp} onComplete={handleVerifyOtp} />
-
-            <KeypadInput
-              onDigit={(d) => otp.length < 6 && setOtp((p) => p + d)}
-              onDelete={() => setOtp((p) => p.slice(0, -1))}
-              onClear={() => setOtp("")}
-            />
-
-            <div className="w-full flex gap-3">
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={() => setStep("phone")}
-                className="flex-1"
-              >
-                <ChevronLeft className="w-5 h-5 mr-1" />
-                <span>Back</span>
-              </Button>
-
-              <Button
-                size="lg"
-                onClick={handleVerifyOtp}
-                disabled={otp.length !== 6 || submitting}
-                className="flex-[2] font-bold text-base"
-              >
-                {submitting ? "Verifying..." : "Verify & Continue"}
+                {submitting
+                  ? "Checking..."
+                  : loginMode === "vip"
+                  ? "Unlock VIP Pass →"
+                  : "Continue Instant →"}
               </Button>
             </div>
           </div>
@@ -488,14 +570,14 @@ export default function KioskPage() {
               <div
                 onClick={() => {
                   if (!activeMembership) {
-                    toast.info("No active VIP pass for this phone. Select Standard Pay-Per-Play or ask reception.");
+                    toast.info("Enter your VIP Unique ID to unlock VIP Pass hours.");
                     return;
                   }
                   setSelectedPlan("membership");
                 }}
                 className={`p-6 rounded-2xl border transition-all ${
                   !activeMembership
-                    ? "bg-white/[0.02] border-white/[0.06] opacity-60 cursor-not-allowed"
+                    ? "bg-white/[0.02] border-white/[0.06] opacity-80"
                     : selectedPlan === "membership"
                     ? "bg-amber-500/20 border-amber-500 ring-2 ring-amber-500/40 shadow-xl shadow-amber-500/20 cursor-pointer"
                     : "bg-white/[0.04] border-white/10 hover:border-white/20 cursor-pointer"
@@ -505,31 +587,65 @@ export default function KioskPage() {
                   <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
                     VIP Membership Pass
                   </span>
-                  <Crown className="w-5 h-5 text-amber-400" />
+                  {activeMembership ? (
+                    <Crown className="w-5 h-5 text-amber-400" />
+                  ) : (
+                    <Lock className="w-5 h-5 text-slate-500" />
+                  )}
                 </div>
-                <div className="mt-4 text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
-                  {activeMembership ? `${(activeMembership.remainingMinutes / 60).toFixed(1)} hrs` : "No Pass"}
+                <div className="mt-4 text-2xl sm:text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
+                  {activeMembership
+                    ? `${(activeMembership.remainingMinutes / 60).toFixed(1)} hrs`
+                    : hasVipOnAccount
+                    ? "VIP ID Required"
+                    : "Locked"}
                   <span className="text-sm font-normal text-slate-400">
-                    {activeMembership ? " remaining" : " active"}
+                    {activeMembership ? " remaining" : ""}
                   </span>
                 </div>
                 <p className="mt-2 text-xs text-slate-400 leading-relaxed">
                   {activeMembership
-                    ? `${activeMembership.name} — deducts from your prepaid hours balance.`
-                    : "Purchase a VIP Pass at reception to unlock prepaid hours."}
+                    ? `${activeMembership.name} (${activeMembership.vipCode}) — deducts from your prepaid hours balance.`
+                    : hasVipOnAccount
+                    ? "VIP Pass detected on your number! Switch to VIP Unique ID login to unlock without phone misuse."
+                    : "VIP Passes require entering your Unique VIP ID on the previous screen."}
                 </p>
+                {!activeMembership && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLoginMode("vip");
+                      setStep("identify");
+                    }}
+                    className="mt-3 text-[11px] font-bold text-amber-400 hover:underline flex items-center gap-1"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>Enter VIP Unique ID instead &rarr;</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            <Button
-              size="xl"
-              onClick={handleStartSession}
-              disabled={submitting}
-              className="w-full font-extrabold text-lg gap-2 shadow-2xl"
-            >
-              <Zap className="w-5 h-5" />
-              <span>{submitting ? "Starting..." : "Start Game Now"}</span>
-            </Button>
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                size="xl"
+                onClick={() => setStep("identify")}
+                className="px-6"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </Button>
+              <Button
+                size="xl"
+                onClick={handleStartSession}
+                disabled={submitting}
+                className="flex-1 font-extrabold text-lg gap-2 shadow-2xl"
+              >
+                <Zap className="w-5 h-5" />
+                <span>{submitting ? "Starting..." : "Start Game Now"}</span>
+              </Button>
+            </div>
           </div>
         )}
 
@@ -554,6 +670,48 @@ export default function KioskPage() {
               isPaused={session?.status === "paused"}
             />
 
+            {/* 10-Minute Break Countdown / Overdue Alert */}
+            {session?.status === "paused" && (
+              <div
+                className={`w-full max-w-md p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+                  liveIsBreakOverdue
+                    ? "bg-rose-500/20 border-rose-500 animate-pulse"
+                    : "bg-amber-500/10 border-amber-500/40"
+                }`}
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <Coffee
+                    className={`w-6 h-6 shrink-0 ${
+                      liveIsBreakOverdue ? "text-rose-400" : "text-amber-400"
+                    }`}
+                  />
+                  <div>
+                    <div
+                      className={`text-sm font-extrabold ${
+                        liveIsBreakOverdue ? "text-rose-300" : "text-amber-300"
+                      }`}
+                    >
+                      {liveIsBreakOverdue
+                        ? "YOUR BREAK TIME IS OVER!"
+                        : "Break Timer Active (10m Max)"}
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      {liveIsBreakOverdue
+                        ? "10-minute free break ended. Billing timer has resumed automatically."
+                        : "Free pause allowance ends when countdown hits 00:00."}
+                    </p>
+                  </div>
+                </div>
+                <div
+                  className={`font-mono text-2xl font-black shrink-0 ${
+                    liveIsBreakOverdue ? "text-rose-400" : "text-amber-300"
+                  }`}
+                >
+                  {liveIsBreakOverdue ? "OVER" : formatCountdown(liveBreakRemainingSec)}
+                </div>
+              </div>
+            )}
+
             {/* Actions: Pause & End Session */}
             <div className="flex items-center gap-4 w-full max-w-sm">
               <Button
@@ -563,7 +721,7 @@ export default function KioskPage() {
                 className="flex-1 gap-2 text-sm"
               >
                 <Pause className="w-4 h-4" />
-                <span>{session?.status === "paused" ? "Resume" : "Pause"}</span>
+                <span>{session?.status === "paused" ? "Resume Game" : "Break (10m Max)"}</span>
               </Button>
 
               <Button
@@ -638,6 +796,31 @@ export default function KioskPage() {
             <p className="text-xs text-slate-400 max-w-xs">
               Waiting for payment detection... You can also pay cash at reception.
             </p>
+
+            {/* 30-Minute Payment SLA Countdown */}
+            {invoice?.status === "issued" && (
+              <div
+                className={`w-full p-3 rounded-xl border flex items-center justify-between text-xs ${
+                  liveIsPaymentOverdue
+                    ? "bg-rose-500/20 border-rose-500 text-rose-300 animate-pulse"
+                    : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>
+                    {liveIsPaymentOverdue
+                      ? "30m Payment Window Expired — Owner Alerted"
+                      : "Please pay within 30 mins"}
+                  </span>
+                </div>
+                <span className="font-mono font-extrabold text-sm">
+                  {liveIsPaymentOverdue
+                    ? "OVERDUE"
+                    : formatCountdown(livePaymentRemainingSec ?? 1800)}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-center gap-2">
               {invoice?.id && (

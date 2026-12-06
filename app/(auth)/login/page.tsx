@@ -9,13 +9,15 @@ import { GlowCard } from "@/components/premium/GlowCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Shield, Sparkles, Key, ArrowRight } from "lucide-react";
+import { Shield, Sparkles, Key, ArrowRight, KeyRound, Crown } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loginTab, setLoginTab] = useState<"staff" | "vip">("staff");
+  const [vipCode, setVipCode] = useState("");
 
   const demoAccounts = [
     {
@@ -198,53 +200,136 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {/* Standard Form */}
-          <GlowCard hoverEffect={false} className="p-6">
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Email Address
-                </label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@ps07gaming.com"
-                  required
-                />
-              </div>
+          {/* Login Mode Toggle + Form */}
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+            <button
+              type="button"
+              onClick={() => setLoginTab("staff")}
+              className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                loginTab === "staff"
+                  ? "bg-violet-600 text-white shadow"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Staff / Owner Login</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginTab("vip")}
+              className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                loginTab === "vip"
+                  ? "bg-amber-500 text-black shadow"
+                  : "text-slate-400 hover:text-amber-300"
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>VIP Unique ID / Customer</span>
+            </button>
+          </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Password
-                </label>
-                <Input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                />
-              </div>
+          {loginTab === "staff" ? (
+            <GlowCard hoverEffect={false} className="p-6">
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Email Address
+                  </label>
+                  <Input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@ps07gaming.com"
+                    required
+                  />
+                </div>
 
-              <Button
-                type="submit"
-                disabled={loading}
-                className="w-full h-11 text-sm font-bold gap-2 mt-2"
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Password
+                  </label>
+                  <Input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full h-11 text-sm font-bold gap-2 mt-2"
+                >
+                  {loading ? (
+                    "Authenticating..."
+                  ) : (
+                    <>
+                      <span>Enter Console</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </Button>
+              </form>
+            </GlowCard>
+          ) : (
+            <GlowCard hoverEffect={false} className="p-6 border-amber-500/30">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!vipCode.trim()) {
+                    toast.error("Please enter your VIP Unique ID (e.g. PS07-VIP-1001)");
+                    return;
+                  }
+                  router.push(`/customer?vipCode=${encodeURIComponent(vipCode.trim().toUpperCase())}`);
+                }}
+                className="space-y-4"
               >
-                {loading ? (
-                  "Authenticating..."
-                ) : (
-                  <>
-                    <span>Enter Console</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </Button>
-            </form>
-          </GlowCard>
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                  <Crown className="w-4 h-4" />
+                  <span>Player &amp; VIP Member Portal Access</span>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Enter VIP Unique ID
+                  </label>
+                  <Input
+                    value={vipCode}
+                    onChange={(e) => setVipCode(e.target.value.toUpperCase())}
+                    placeholder="PS07-VIP-1001"
+                    className="font-mono uppercase text-sm"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1.5">
+                    Access your VIP balance, book tables from home, or recharge hours. Demo ID:{" "}
+                    <button
+                      type="button"
+                      onClick={() => setVipCode("PS07-VIP-1001")}
+                      className="text-amber-300 font-mono underline"
+                    >
+                      PS07-VIP-1001
+                    </button>
+                  </p>
+                </div>
+                <Button
+                  type="submit"
+                  className="w-full h-11 text-sm font-bold bg-amber-500 hover:bg-amber-400 text-black gap-2"
+                >
+                  <span>Enter Customer Portal</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Button>
+              </form>
+            </GlowCard>
+          )}
 
-          <div className="text-center">
+          <div className="text-center space-y-1.5">
+            <p className="text-xs text-slate-500">
+              Want to book a table from home?{" "}
+              <Link href="/customer" className="text-cyan-400 hover:underline font-medium">
+                Open Customer Portal &rarr;
+              </Link>
+            </p>
             <p className="text-xs text-slate-500">
               Need table kiosk screen?{" "}
               <Link

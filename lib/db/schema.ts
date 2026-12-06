@@ -196,11 +196,13 @@ export const memberships = pgTable("memberships", {
   endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
   includedMinutes: integer("included_minutes").default(1200).notNull(), // 20 hours = 1200 min
   usedMinutes: integer("used_minutes").default(0).notNull(),
+  vipCode: varchar("vip_code", { length: 32 }).unique(), // Unique VIP Pass ID e.g. PS07-VIP-1001
   status: varchar("status", { length: 32 }).default("active").notNull(), // active, expired, cancelled
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   index("memberships_tenant_customer_idx").on(t.tenantId, t.customerId),
   index("memberships_status_idx").on(t.status),
+  index("memberships_vip_code_idx").on(t.vipCode),
 ]);
 
 // ==========================================
@@ -430,3 +432,27 @@ export const saasSubscriptions = pgTable("saas_subscriptions", {
   razorpaySubscriptionId: varchar("razorpay_subscription_id", { length: 128 }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ==========================================
+// 21. Advance Table Bookings (Home Customer Portal)
+// ==========================================
+export const bookings = pgTable("bookings", {
+  id: varchar("id", { length: 36 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+  tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id),
+  outletId: varchar("outlet_id", { length: 36 }).notNull().references(() => outlets.id),
+  resourceId: varchar("resource_id", { length: 36 }).notNull().references(() => resources.id),
+  customerId: varchar("customer_id", { length: 36 }).notNull().references(() => customers.id),
+  bookingCode: varchar("booking_code", { length: 32 }).notNull().unique(),
+  slotStart: timestamp("slot_start", { withTimezone: true }).notNull(),
+  durationMinutes: integer("duration_minutes").default(60).notNull(),
+  advancePaise: integer("advance_paise").notNull(),
+  totalEstimatePaise: integer("total_estimate_paise").notNull(),
+  paymentStatus: varchar("payment_status", { length: 32 }).default("pending").notNull(), // pending, paid
+  status: varchar("status", { length: 32 }).default("pending_payment").notNull(), // pending_payment, confirmed, checked_in, cancelled
+  upiRef: varchar("upi_ref", { length: 128 }),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("bookings_tenant_slot_idx").on(t.tenantId, t.slotStart),
+  index("bookings_customer_idx").on(t.customerId),
+]);

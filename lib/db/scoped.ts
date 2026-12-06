@@ -1,9 +1,10 @@
 import crypto from "crypto";
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import {
   db,
   alerts,
   auditLog,
+  bookings,
   customers,
   devices,
   invoices,
@@ -25,6 +26,14 @@ import { computeCharge, DEFAULT_PRICING_PLANS, PricingPlanConfig } from "@/lib/d
 import { validateSessionTransition, SessionState } from "@/lib/domain/session-machine";
 import { getWhatsAppProvider } from "@/lib/providers/whatsapp";
 import { env } from "@/lib/validation/env";
+
+export const MAX_BREAK_SECONDS = 600; // 10-minute free break allowance per session
+export const PAYMENT_DEADLINE_MINUTES = 30; // 30-minute invoice payment SLA before owner alert
+
+export function generateVipCode(): string {
+  const num = crypto.randomInt(1000, 99999);
+  return `PS07-VIP-${String(num).padStart(4, "0")}`;
+}
 
 export function hashDeviceToken(plainToken: string): string {
   return crypto.createHash("sha256").update(plainToken).digest("hex");
@@ -474,11 +483,51 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       return this.getSessionById(rows[0].id);
     },
 
+    // Lookup active VIP Membership strictly by Unique VIP ID (anti-misuse lock)
+    async getMembershipByVipCode(vipCode: string) {
+      const normalized = vipCode.trim().toUpperCase();
+      if (!normalized) return null;
+
+      const rows = await db
+        .select({
+          id: memberships.id,
+          tenantId: memberships.tenantId,
+          vipCode: memberships.vipCode,
+          customerId: memberships.customerId,
+          customerName: customers.name,
+          customerPhone: customers.phone,
+          planId: memberships.planId,
+          planName: pricingPlans.name,
+          includedMinutes: memberships.includedMinutes,
+          usedMinutes: memberships.usedMinutes,
+          endsAt: memberships.endsAt,
+          status: memberships.status,
+        })
+        .from(memberships)
+        .leftJoin(customers, eq(memberships.customerId, customers.id))
+        .leftJoin(pricingPlans, eq(memberships.planId, pricingPlans.id))
+        .where(and(eq(memberships.tenantId, tenantId), eq(memberships.vipCode, normalized)))
+        .limit(1);
+
+      if (rows.length === 0) return null;
+      const row = rows[0];
+      return {
+        ...row,
+        vipCode: row.vipCode || normalized,
+        customerName: row.customerName || "VIP Member",
+        customerPhone: row.customerPhone || "",
+        planName: row.planName || "VIP Pass",
+        remainingMinutes: Math.max(0, row.includedMinutes - row.usedMinutes),
+        endsAt: row.endsAt.toISOString(),
+      };
+    },
+
     // Start Session (Customer Kiosk or Reception Walk-in) with Atomic Claim
     async startSession(params: {
       resourceId: string;
-      customerPhone: string;
+      customerPhone?: string;
       customerName?: string;
+      vipCode?: string;
       planId?: string;
       planName?: string;
       startedBy: "customer" | "staff";
@@ -493,6 +542,48 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       }
 
       const now = new Date();
+      const normalizedVipCode = params.vipCode?.trim().toUpperCase() || "";
+      const wantsMembershipPlan = Boolean(
+        params.planName?.toLowerCase().includes("membership") || normalizedVipCode
+      );
+
+      if (
+        params.startedBy === "customer" &&
+        params.planName?.toLowerCase().includes("membership") &&
+        !normalizedVipCode
+      ) {
+        throw new Error(
+          "VIP Unique ID is required to use a VIP Pass on Kiosk. Use Mobile Number for Hourly play."
+        );
+      }
+
+      // Pre-validate VIP Unique ID before locking table
+      let verifiedMembership: typeof memberships.$inferSelect | null = null;
+      if (normalizedVipCode) {
+        const [mem] = await db
+          .select()
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.tenantId, tenantId),
+              eq(memberships.vipCode, normalizedVipCode),
+              eq(memberships.status, "active")
+            )
+          )
+          .limit(1);
+
+        if (!mem) {
+          throw new Error("Invalid or inactive VIP Unique ID");
+        }
+        if (mem.endsAt.getTime() <= now.getTime()) {
+          throw new Error("VIP Pass has expired. Please recharge in Customer Portal.");
+        }
+        if (mem.includedMinutes - mem.usedMinutes <= 0) {
+          throw new Error("VIP Pass hours are exhausted. Please recharge in Customer Portal.");
+        }
+        verifiedMembership = mem;
+      }
+
       const sessionId = crypto.randomUUID();
 
       // Atomic conditional claim prevents concurrent double-start race conditions
@@ -517,61 +608,99 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       }
 
       try {
-        // Upsert Customer
-        const normalizedPhone = params.customerPhone.replace(/\D/g, "").slice(-10);
-        if (normalizedPhone.length < 10) {
-          throw new Error("Customer mobile number must contain at least 10 digits");
-        }
+        let customer: typeof customers.$inferSelect | undefined;
 
-        let [customer] = await db
-          .select()
-          .from(customers)
-          .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone)))
-          .limit(1);
+        if (verifiedMembership) {
+          const [memCustomer] = await db
+            .select()
+            .from(customers)
+            .where(
+              and(
+                eq(customers.tenantId, tenantId),
+                eq(customers.id, verifiedMembership.customerId)
+              )
+            )
+            .limit(1);
 
-        if (!customer) {
-          const custId = crypto.randomUUID();
-          const [inserted] = await db
-            .insert(customers)
-            .values({
-              id: custId,
-              tenantId,
-              phone: normalizedPhone,
-              name: params.customerName || `Gamer ${normalizedPhone.slice(-4)}`,
-              totalSpentPaise: 0,
-              visits: 1,
-            })
-            .returning();
-          customer = inserted;
+          if (!memCustomer) {
+            throw new Error("Customer record linked to VIP Pass not found");
+          }
 
-          await db
-            .insert(wallets)
-            .values({
-              tenantId,
-              customerId: custId,
-              balancePaise: 0,
-            })
-            .onConflictDoNothing();
-        } else {
-          const nextName =
-            params.customerName && params.customerName !== customer.name
-              ? params.customerName
-              : customer.name;
+          if (params.customerPhone) {
+            const checkPhone = params.customerPhone.replace(/\D/g, "").slice(-10);
+            if (checkPhone && checkPhone !== memCustomer.phone) {
+              throw new Error("VIP Unique ID does not belong to the entered mobile number");
+            }
+          }
+
           const [updated] = await db
             .update(customers)
             .set({
               visits: sql`${customers.visits} + 1`,
-              name: nextName,
               updatedAt: now,
             })
-            .where(eq(customers.id, customer.id))
+            .where(eq(customers.id, memCustomer.id))
             .returning();
-          customer = updated;
+          customer = updated || memCustomer;
+        } else {
+          // Upsert Customer via mobile number
+          const normalizedPhone = (params.customerPhone || "").replace(/\D/g, "").slice(-10);
+          if (normalizedPhone.length < 10) {
+            throw new Error("Customer mobile number must contain at least 10 digits");
+          }
+
+          const [existingCustomer] = await db
+            .select()
+            .from(customers)
+            .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone)))
+            .limit(1);
+
+          if (!existingCustomer) {
+            const custId = crypto.randomUUID();
+            const [inserted] = await db
+              .insert(customers)
+              .values({
+                id: custId,
+                tenantId,
+                phone: normalizedPhone,
+                name: params.customerName || `Gamer ${normalizedPhone.slice(-4)}`,
+                totalSpentPaise: 0,
+                visits: 1,
+              })
+              .returning();
+            customer = inserted;
+
+            await db
+              .insert(wallets)
+              .values({
+                tenantId,
+                customerId: custId,
+                balancePaise: 0,
+              })
+              .onConflictDoNothing();
+          } else {
+            const nextName =
+              params.customerName && params.customerName !== existingCustomer.name
+                ? params.customerName
+                : existingCustomer.name;
+            const [updated] = await db
+              .update(customers)
+              .set({
+                visits: sql`${customers.visits} + 1`,
+                name: nextName,
+                updatedAt: now,
+              })
+              .where(eq(customers.id, existingCustomer.id))
+              .returning();
+            customer = updated;
+          }
         }
 
         // Resolve Pricing Plan
         let resolvedPlanId = params.planId || null;
-        if (!resolvedPlanId) {
+        if (verifiedMembership && wantsMembershipPlan && !resolvedPlanId) {
+          resolvedPlanId = verifiedMembership.planId;
+        } else if (!resolvedPlanId) {
           if (params.planName?.toLowerCase().includes("membership")) {
             const [activeMem] = await db
               .select()
@@ -605,7 +734,14 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           }
         }
 
-        const sessionNotes = [params.planName, params.notes].filter(Boolean).join(" • ") || null;
+        const sessionNotes =
+          [
+            params.planName || (verifiedMembership ? "VIP Membership Pass" : undefined),
+            verifiedMembership ? `VIP:${verifiedMembership.vipCode}` : undefined,
+            params.notes,
+          ]
+            .filter(Boolean)
+            .join(" • ") || null;
 
         await db.insert(sessions).values({
           id: sessionId,
@@ -625,6 +761,13 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           createdAt: now,
         });
 
+        const startReason =
+          params.startedBy === "staff"
+            ? `Manual start: ${params.notes || "Walk-in"}`
+            : verifiedMembership
+            ? `Customer Kiosk start via VIP ID (${verifiedMembership.vipCode})`
+            : "Customer Kiosk direct start";
+
         await db.insert(sessionEvents).values({
           tenantId,
           sessionId,
@@ -633,10 +776,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           actorId: params.staffUserId || customer.id,
           actorName:
             params.startedBy === "staff" ? params.staffName || "Staff Member" : customer.name,
-          reason:
-            params.startedBy === "staff"
-              ? `Manual start: ${params.notes || "Walk-in"}`
-              : "Customer Kiosk start via OTP",
+          reason: startReason,
           createdAt: now,
         });
 
@@ -649,10 +789,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           action: "start_session",
           entity: "session",
           entityId: sessionId,
-          reason:
-            params.startedBy === "staff"
-              ? `Manual start: ${params.notes || "Walk-in"}`
-              : "Customer Kiosk start via OTP",
+          reason: startReason,
           createdAt: now,
         });
 
@@ -708,7 +845,20 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
             0,
             Math.floor((now.getTime() - new Date(session.lastPausedAt).getTime()) / 1000)
           );
-          pausedTotalSec += pauseDelta;
+          if (pausedTotalSec + pauseDelta > MAX_BREAK_SECONDS) {
+            await db.insert(alerts).values({
+              tenantId,
+              outletId: session.outletId,
+              resourceId: session.resourceId,
+              sessionId,
+              type: "break_overtime",
+              severity: "warning",
+              message: `Break limit (10 min) exceeded by ${session.customerName} on table ${session.resourceId}. Extra time counted as active play.`,
+              resolved: false,
+              createdAt: now,
+            });
+          }
+          pausedTotalSec = Math.min(MAX_BREAK_SECONDS, pausedTotalSec + pauseDelta);
         }
         lastPausedAt = null;
         eventType = "resume";
@@ -775,10 +925,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       const now = new Date();
       let pausedTotalSec = session.pausedTotalSec;
       if (session.status === "paused" && session.lastPausedAt) {
-        pausedTotalSec += Math.max(
+        const pauseDelta = Math.max(
           0,
           Math.floor((now.getTime() - new Date(session.lastPausedAt).getTime()) / 1000)
         );
+        pausedTotalSec = Math.min(MAX_BREAK_SECONDS, pausedTotalSec + pauseDelta);
       }
 
       const [claimed] = await db
@@ -856,10 +1007,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       if (session.status === "active" || session.status === "paused") {
         validateSessionTransition(session.status as SessionState, "stopping");
         if (session.status === "paused" && session.lastPausedAt) {
-          pausedTotalSec += Math.max(
+          const pauseDelta = Math.max(
             0,
             Math.floor((now.getTime() - new Date(session.lastPausedAt).getTime()) / 1000)
           );
+          pausedTotalSec = Math.min(MAX_BREAK_SECONDS, pausedTotalSec + pauseDelta);
         }
       } else {
         validateSessionTransition(session.status as SessionState, "billed");
@@ -1418,6 +1570,174 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       return rows.map((l) => ({
         ...l,
         createdAt: l.createdAt.toISOString(),
+      }));
+    },
+
+    /**
+     * Real-time check for:
+     * 1) Paused sessions exceeding the 10-minute break limit
+     * 2) Unpaid issued invoices exceeding the 30-minute payment deadline -> critical owner alert
+     */
+    async checkBreakAndOverdueAnomalies(): Promise<{
+      breakAlertsCreated: number;
+      overdueAlertsCreated: number;
+    }> {
+      const now = new Date();
+      let breakAlertsCreated = 0;
+      let overdueAlertsCreated = 0;
+
+      // 1. Check currently paused sessions exceeding MAX_BREAK_SECONDS (600s)
+      const pausedRows = await db
+        .select({
+          id: sessions.id,
+          outletId: sessions.outletId,
+          resourceId: sessions.resourceId,
+          resourceName: resources.name,
+          customerName: customers.name,
+          pausedTotalSec: sessions.pausedTotalSec,
+          lastPausedAt: sessions.lastPausedAt,
+        })
+        .from(sessions)
+        .leftJoin(resources, eq(sessions.resourceId, resources.id))
+        .leftJoin(customers, eq(sessions.customerId, customers.id))
+        .where(and(eq(sessions.tenantId, tenantId), eq(sessions.status, "paused")));
+
+      for (const s of pausedRows) {
+        if (!s.lastPausedAt) continue;
+        const currentPauseSec = Math.max(
+          0,
+          Math.floor((now.getTime() - s.lastPausedAt.getTime()) / 1000)
+        );
+        if (s.pausedTotalSec + currentPauseSec > MAX_BREAK_SECONDS) {
+          const [existing] = await db
+            .select({ id: alerts.id })
+            .from(alerts)
+            .where(
+              and(
+                eq(alerts.tenantId, tenantId),
+                eq(alerts.sessionId, s.id),
+                eq(alerts.type, "break_overtime"),
+                eq(alerts.resolved, false)
+              )
+            )
+            .limit(1);
+
+          if (!existing) {
+            await db.insert(alerts).values({
+              tenantId,
+              outletId: s.outletId,
+              resourceId: s.resourceId,
+              sessionId: s.id,
+              type: "break_overtime",
+              severity: "warning",
+              message: `Break time (10 min) is OVER on ${s.resourceName || "Table"} for ${s.customerName || "Gamer"}.`,
+              resolved: false,
+              createdAt: now,
+            });
+            breakAlertsCreated++;
+          }
+        }
+      }
+
+      // 2. Check unpaid issued invoices older than PAYMENT_DEADLINE_MINUTES (30m)
+      const cutoff = new Date(now.getTime() - PAYMENT_DEADLINE_MINUTES * 60 * 1000);
+      const overdueInvoices = await db
+        .select({
+          id: invoices.id,
+          outletId: invoices.outletId,
+          sessionId: invoices.sessionId,
+          invoiceNo: invoices.invoiceNo,
+          totalPaise: invoices.totalPaise,
+          issuedAt: invoices.issuedAt,
+          customerName: customers.name,
+          customerPhone: customers.phone,
+        })
+        .from(invoices)
+        .leftJoin(customers, eq(invoices.customerId, customers.id))
+        .where(
+          and(
+            eq(invoices.tenantId, tenantId),
+            eq(invoices.status, "issued"),
+            lt(invoices.issuedAt, cutoff)
+          )
+        );
+
+      for (const inv of overdueInvoices) {
+        const [existing] = await db
+          .select({ id: alerts.id })
+          .from(alerts)
+          .where(
+            and(
+              eq(alerts.tenantId, tenantId),
+              eq(alerts.type, "unpaid_overdue_30m"),
+              eq(alerts.resolved, false),
+              inv.sessionId
+                ? eq(alerts.sessionId, inv.sessionId)
+                : sql`${alerts.message} LIKE ${"%" + inv.invoiceNo + "%"}`
+            )
+          )
+          .limit(1);
+
+        if (!existing) {
+          const overdueMins = Math.floor((now.getTime() - inv.issuedAt.getTime()) / 60000);
+          await db.insert(alerts).values({
+            tenantId,
+            outletId: inv.outletId,
+            sessionId: inv.sessionId,
+            type: "unpaid_overdue_30m",
+            severity: "critical",
+            message: `PAYMENT OVERDUE (${overdueMins}m): Invoice ${inv.invoiceNo} (${formatPaise(
+              inv.totalPaise
+            )}) for ${inv.customerName || "Customer"} (${inv.customerPhone || "N/A"}) exceeded the 30-min payment deadline!`,
+            resolved: false,
+            createdAt: now,
+          });
+          overdueAlertsCreated++;
+        }
+      }
+
+      return { breakAlertsCreated, overdueAlertsCreated };
+    },
+
+    // Upcoming confirmed home bookings for Reception queue
+    async getUpcomingBookings() {
+      const rows = await db
+        .select({
+          id: bookings.id,
+          bookingCode: bookings.bookingCode,
+          resourceId: bookings.resourceId,
+          resourceName: resources.name,
+          customerId: bookings.customerId,
+          customerName: customers.name,
+          customerPhone: customers.phone,
+          slotStart: bookings.slotStart,
+          durationMinutes: bookings.durationMinutes,
+          advancePaise: bookings.advancePaise,
+          totalEstimatePaise: bookings.totalEstimatePaise,
+          paymentStatus: bookings.paymentStatus,
+          status: bookings.status,
+          upiRef: bookings.upiRef,
+          notes: bookings.notes,
+          createdAt: bookings.createdAt,
+        })
+        .from(bookings)
+        .leftJoin(resources, eq(bookings.resourceId, resources.id))
+        .leftJoin(customers, eq(bookings.customerId, customers.id))
+        .where(
+          and(
+            eq(bookings.tenantId, tenantId),
+            inArray(bookings.status, ["confirmed", "pending_payment"])
+          )
+        )
+        .orderBy(bookings.slotStart);
+
+      return rows.map((b) => ({
+        ...b,
+        resourceName: b.resourceName || "Table",
+        customerName: b.customerName || "Gamer",
+        customerPhone: b.customerPhone || "",
+        slotStart: b.slotStart.toISOString(),
+        createdAt: b.createdAt.toISOString(),
       }));
     },
   };

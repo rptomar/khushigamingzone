@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { and, eq, gte, inArray } from "drizzle-orm";
-import { db, alerts, invoices, sessions } from "@/lib/db";
+import { db, alerts, invoices, sessions, tenants } from "@/lib/db";
+import { getScopedDb } from "@/lib/db/scoped";
 import { getAuthSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { env } from "@/lib/validation/env";
@@ -142,6 +143,16 @@ export async function GET(req: NextRequest) {
           anomaliesCount++;
         }
       }
+    }
+
+    // Check 10m break overtime and 30m unpaid invoice deadline per tenant
+    const tenantIds = userSession?.tenantId
+      ? [userSession.tenantId]
+      : (await db.select({ id: tenants.id }).from(tenants)).map((t) => t.id);
+
+    for (const tId of tenantIds) {
+      const res = await getScopedDb(tId).checkBreakAndOverdueAnomalies();
+      anomaliesCount += res.breakAlertsCreated + res.overdueAlertsCreated;
     }
 
     const activeAlerts = userSession?.tenantId

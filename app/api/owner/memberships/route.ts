@@ -9,44 +9,11 @@ import {
   wallets,
 } from "@/lib/db";
 import { requireAuthSession } from "@/lib/auth/session";
+import { generateVipCode } from "@/lib/db/scoped";
+import { AVAILABLE_MEMBERSHIP_PLANS as AVAILABLE_PLANS } from "@/lib/domain/pricing";
 import { formatPaise } from "@/lib/utils";
 
 export const runtime = "nodejs";
-
-const AVAILABLE_PLANS = [
-  {
-    id: "plan-vip-gold-30",
-    name: "VIP Gold Snooker Pass (30 Hours)",
-    includedHours: 30,
-    pricePaise: 600000,
-    validityDays: 60,
-    gameType: "snooker",
-  },
-  {
-    id: "plan-pool-pro-20",
-    name: "8-Ball Pool Master Pass (20 Hours)",
-    includedHours: 20,
-    pricePaise: 350000,
-    validityDays: 45,
-    gameType: "pool",
-  },
-  {
-    id: "plan-ps5-weekend-15",
-    name: "PS5 Lounge Gamer Pass (15 Hours)",
-    includedHours: 15,
-    pricePaise: 250000,
-    validityDays: 30,
-    gameType: "ps5",
-  },
-  {
-    id: "plan-starter-pack-10",
-    name: "All-Rounder Starter Pack (10 Hours)",
-    includedHours: 10,
-    pricePaise: 180000,
-    validityDays: 30,
-    gameType: "all",
-  },
-];
 
 export async function GET() {
   try {
@@ -57,6 +24,7 @@ export async function GET() {
       .select({
         id: memberships.id,
         tenantId: memberships.tenantId,
+        vipCode: memberships.vipCode,
         customerId: memberships.customerId,
         customerName: customers.name,
         customerPhone: customers.phone,
@@ -88,6 +56,7 @@ export async function GET() {
       return {
         id: m.id,
         tenantId: m.tenantId,
+        vipCode: m.vipCode || `PS07-VIP-${m.id.slice(-4).toUpperCase()}`,
         customerId: m.customerId,
         customerName: m.customerName || "VIP Gamer",
         customerPhone: m.customerPhone || "",
@@ -204,12 +173,24 @@ export async function POST(req: NextRequest) {
     const now = new Date();
     const endsAt = new Date(now.getTime() + selectedPlan.validityDays * 86400000);
 
+    let vipCode = generateVipCode();
+    for (let i = 0; i < 4; i++) {
+      const [dup] = await db
+        .select({ id: memberships.id })
+        .from(memberships)
+        .where(eq(memberships.vipCode, vipCode))
+        .limit(1);
+      if (!dup) break;
+      vipCode = generateVipCode();
+    }
+
     const [newMembership] = await db
       .insert(memberships)
       .values({
         tenantId: auth.tenantId,
         customerId: customer.id,
         planId: selectedPlan.id,
+        vipCode,
         name: selectedPlan.name,
         startsAt: now,
         endsAt,
@@ -228,7 +209,7 @@ export async function POST(req: NextRequest) {
       action: "issue_membership_pass",
       entity: "membership",
       entityId: newMembership.id,
-      reason: `Issued ${selectedPlan.name} to ${customer.phone} for ${formatPaise(selectedPlan.pricePaise)}`,
+      reason: `Issued ${selectedPlan.name} (${vipCode}) to ${customer.phone} for ${formatPaise(selectedPlan.pricePaise)}`,
       createdAt: now,
     });
 
