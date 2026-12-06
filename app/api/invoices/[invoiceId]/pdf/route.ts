@@ -1,95 +1,134 @@
 import { NextRequest, NextResponse } from "next/server";
 import { renderToBuffer } from "@react-pdf/renderer";
 import React from "react";
+import { eq, sql } from "drizzle-orm";
 import { InvoiceDocument, InvoicePdfData } from "@/lib/pdf/invoice-template";
-import { mockStore } from "@/lib/db/mock-store";
+import {
+  db,
+  customers,
+  invoices,
+  outlets,
+  payments,
+  pricingPlans,
+  resources,
+  resourceTypes,
+  sessions,
+  tenants,
+} from "@/lib/db";
 
 export const runtime = "nodejs";
 
 export async function GET(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ invoiceId: string }> }
 ) {
   try {
     const { invoiceId } = await params;
 
-    // Check mock store or DB
-    const invoice = mockStore.invoices.find(
-      (inv) => inv.id === invoiceId || inv.invoiceNo === invoiceId
-    );
+    const [invoice] = await db
+      .select()
+      .from(invoices)
+      .where(sql`(${invoices.id} = ${invoiceId} OR ${invoices.invoiceNo} = ${invoiceId})`)
+      .limit(1);
 
-    const session = invoice
-      ? mockStore.sessions.find((s) => s.id === invoice.sessionId)
-      : null;
+    if (!invoice) {
+      return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
+    }
 
-    const resource = session
-      ? mockStore.resources.find((r) => r.id === session.resourceId)
-      : mockStore.resources[0];
+    const [tenant] = await db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.id, invoice.tenantId))
+      .limit(1);
 
-    const customer = session
-      ? mockStore.customers.find((c) => c.id === session.customerId)
-      : mockStore.customers[0];
+    const [outlet] = await db
+      .select()
+      .from(outlets)
+      .where(eq(outlets.id, invoice.outletId))
+      .limit(1);
+
+    const [customer] = await db
+      .select()
+      .from(customers)
+      .where(eq(customers.id, invoice.customerId))
+      .limit(1);
+
+    const [session] = invoice.sessionId
+      ? await db.select().from(sessions).where(eq(sessions.id, invoice.sessionId)).limit(1)
+      : [];
+
+    const [resource] = session
+      ? await db.select().from(resources).where(eq(resources.id, session.resourceId)).limit(1)
+      : [];
+
+    const [resType] = resource
+      ? await db.select().from(resourceTypes).where(eq(resourceTypes.id, resource.typeId)).limit(1)
+      : [];
+
+    const [plan] = session?.planId
+      ? await db.select().from(pricingPlans).where(eq(pricingPlans.id, session.planId)).limit(1)
+      : [];
+
+    const [payment] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.invoiceId, invoice.id))
+      .limit(1);
 
     const startedAtDate = session?.startedAt
       ? new Date(session.startedAt)
-      : new Date(Date.now() - 3600000);
-    const endedAtDate = session?.endedAt ? new Date(session.endedAt) : new Date();
+      : new Date(invoice.issuedAt.getTime() - 3600000);
+    const endedAtDate = session?.endedAt ? new Date(session.endedAt) : new Date(invoice.issuedAt);
 
     const durationMinutes = Math.max(
-      15,
-      Math.round((endedAtDate.getTime() - startedAtDate.getTime()) / 60000)
+      1,
+      Math.round((endedAtDate.getTime() - startedAtDate.getTime()) / 60000) -
+        Math.round((session?.pausedTotalSec || 0) / 60)
     );
 
-    const subtotalPaise = invoice?.subtotalPaise || 40000;
-    const gstPaise = invoice?.gstPaise || Math.round(subtotalPaise * 0.18);
-    const totalPaise = invoice?.totalPaise || subtotalPaise + gstPaise;
+    const hourlyRs = Math.round((resource?.hourlyRatePaise || plan?.ratePaise || 30000) / 100);
 
     const invoiceData: InvoicePdfData = {
-      invoiceNo: invoice?.invoiceNo || invoiceId || "KGZ-2026-0042",
-      issueDate: invoice?.createdAt
-        ? new Date(invoice.createdAt).toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : new Date().toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-      tenantName: "Ps07 Gaming Arena",
-      outletName: "Main Gaming Arena - Nexus Mall",
-      gstin: "07AAACK1234F1Z8",
-      upiVpa: "ps07gaming@okaxis",
-      customerPhone: customer?.phone || "9876543210",
-      customerName: customer?.name || "VIP Gamer",
-      tableName: resource?.name || "Table 1 - Riley Aristocrat Snooker",
-      resourceTypeName: resource?.typeCode || "snooker",
+      invoiceNo: invoice.invoiceNo,
+      issueDate: new Date(invoice.issuedAt).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Kolkata",
+      }),
+      tenantName: tenant?.name || "Ps07 Gaming Arena",
+      outletName: outlet?.name || "Nexus Mall Flagship Arena",
+      gstin: tenant?.gstin || "07AAACK1234F1Z8",
+      upiVpa: tenant?.upiVpa || "ps07gaming@upi",
+      customerPhone: customer?.phone || "N/A",
+      customerName: customer?.name || "Guest Gamer",
+      tableName: resource?.name || "Gaming Station",
+      resourceTypeName: resType?.code || "snooker",
       startedAt: startedAtDate.toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit",
+        timeZone: "Asia/Kolkata",
       }),
       endedAt: endedAtDate.toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit",
+        timeZone: "Asia/Kolkata",
       }),
       durationMinutes,
-      planName: "Hourly Standard Plan",
-      rateDescription: "₹350 / hour (pro-rata 15m increment)",
-      subtotalPaise,
-      gstPaise,
-      totalPaise,
-      paymentMethod: invoice?.status === "paid" ? "upi" : "cash",
-      paymentRef: `UPI-RR-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
-      status: invoice?.status === "paid" ? "paid" : "issued",
+      planName: plan?.name || "Hourly Standard Plan",
+      rateDescription: `₹${hourlyRs} / hour (${plan?.billingIncrementMin || 15}m billing block)`,
+      subtotalPaise: invoice.subtotalPaise,
+      gstPaise: invoice.gstPaise,
+      totalPaise: invoice.totalPaise,
+      paymentMethod: (payment?.method as InvoicePdfData["paymentMethod"]) || (invoice.status === "paid" ? "upi" : "cash"),
+      paymentRef: payment?.providerRef || invoice.invoiceNo,
+      status: invoice.status as InvoicePdfData["status"],
     };
 
     const pdfBuffer = await renderToBuffer(
-      (React.createElement(InvoiceDocument, { data: invoiceData }) as any)
+      React.createElement(InvoiceDocument, { data: invoiceData }) as any
     );
 
     return new Response(pdfBuffer as any, {

@@ -37,10 +37,10 @@ export const tenants = pgTable("tenants", {
   status: varchar("status", { length: 32 }).default("active").notNull(), // active, suspended, trial
   planId: varchar("plan_id", { length: 36 }),
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
-  upiVpa: varchar("upi_vpa", { length: 128 }).default("khushigaming@upi"),
+  upiVpa: varchar("upi_vpa", { length: 128 }).default("ps07gaming@upi"),
   gstin: varchar("gstin", { length: 32 }),
   gstRate: integer("gst_rate").default(18).notNull(), // 18% default GST
-  invoicePrefix: varchar("invoice_prefix", { length: 16 }).default("KGZ").notNull(),
+  invoicePrefix: varchar("invoice_prefix", { length: 16 }).default("PS07").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
@@ -127,6 +127,7 @@ export const devices = pgTable("devices", {
   tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id),
   resourceId: varchar("resource_id", { length: 36 }).notNull().references(() => resources.id).unique(),
   tokenHash: varchar("token_hash", { length: 128 }).notNull().unique(),
+  deviceToken: varchar("device_token", { length: 128 }),
   name: varchar("name", { length: 128 }).notNull(), // e.g. "Tablet - Table 1"
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   active: boolean("active").default(true).notNull(),

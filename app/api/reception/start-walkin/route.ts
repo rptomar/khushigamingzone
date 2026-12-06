@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/db/mock-store";
+import { requireAuthSession } from "@/lib/auth/session";
 import { z } from "zod";
 
 const startWalkinSchema = z.object({
@@ -12,6 +12,9 @@ const startWalkinSchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireAuthSession("start:session_manual");
+    if (auth.errorResponse) return auth.errorResponse;
+
     const body = await req.json();
     const parsed = startWalkinSchema.safeParse(body);
     if (!parsed.success) {
@@ -21,13 +24,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = getScopedDb(DEFAULT_TENANT_ID);
-    const session = await db.startSession({
+    const scoped = getScopedDb(auth.tenantId);
+    const session = await scoped.startSession({
       resourceId: parsed.data.resourceId,
       customerPhone: parsed.data.phone,
       customerName: parsed.data.customerName,
       startedBy: "staff",
-      staffUserId: "usr-staff-1",
+      staffUserId: auth.session.userId,
+      staffName: auth.session.name,
       notes: parsed.data.reason,
     });
 
@@ -39,4 +43,3 @@ export async function POST(req: Request) {
     );
   }
 }
-

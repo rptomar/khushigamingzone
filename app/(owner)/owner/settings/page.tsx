@@ -42,13 +42,19 @@ export default function OwnerSettingsPage() {
 
   const fetchSettingsData = async () => {
     try {
-      const [resResources, resPlans] = await Promise.all([
+      const [resResources, resPlans, resTenant] = await Promise.all([
         fetch("/api/resources").then((r) => r.json()),
         fetch("/api/pricing").then((r) => r.json()),
+        fetch("/api/owner/settings").then((r) => r.json()),
       ]);
 
       if (resResources.resources) setResources(resResources.resources);
       if (resPlans.plans) setPlans(resPlans.plans);
+      if (resTenant.tenant) {
+        setUpiVpa(resTenant.tenant.upiVpa || "ps07gaming@upi");
+        setGstin(resTenant.tenant.gstin || "");
+        setInvoicePrefix(resTenant.tenant.invoicePrefix || "PS07");
+      }
     } catch {
       toast.error("Failed to load settings data");
     }
@@ -101,13 +107,27 @@ export default function OwnerSettingsPage() {
     toast.success("Kiosk link copied to clipboard!");
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch("/api/owner/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          upiVpa,
+          gstin,
+          invoicePrefix,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to save settings");
+      toast.success("Invoicing & UPI VPA settings saved to database!");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save settings");
+    } finally {
       setSavingSettings(false);
-      toast.success("Invoicing & UPI VPA settings saved!");
-    }, 600);
+    }
   };
 
   return (

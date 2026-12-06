@@ -33,8 +33,8 @@ export default function KioskPage() {
   const params = useParams();
   const deviceToken = params.deviceToken as string;
 
-  // Live polling (3s) for table & session state
-  const { data, mutate, isReconnecting } = useLive<{
+  // Live polling (2.5s) for table & session state
+  const { data, isLoading, mutate, isReconnecting } = useLive<{
     resource: any;
     session: any;
     elapsedSeconds: number;
@@ -53,6 +53,7 @@ export default function KioskPage() {
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [activeMembership, setActiveMembership] = useState<{ id: string; name: string; remainingMinutes: number } | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<"hourly" | "membership">("hourly");
   const [submitting, setSubmitting] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
@@ -116,7 +117,7 @@ export default function KioskPage() {
       const res = await fetch("/api/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone, deviceToken }),
       });
       const resData = await res.json();
       if (!res.ok) throw new Error(resData.error || "Failed to send OTP");
@@ -145,11 +146,12 @@ export default function KioskPage() {
       const res = await fetch("/api/otp/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, code: otp }),
+        body: JSON.stringify({ phone, code: otp, deviceToken }),
       });
       const resData = await res.json();
       if (!res.ok) throw new Error(resData.error || "Invalid OTP code");
 
+      setActiveMembership(resData.activeMembership || null);
       toast.success("Phone verified!");
       setStep("plan");
     } catch (err: any) {
@@ -231,6 +233,15 @@ export default function KioskPage() {
       toast.error(err.message || "Simulate payment failed");
     }
   };
+
+  if (isLoading && !data) {
+    return (
+      <div className="min-h-screen bg-[#07070B] flex flex-col items-center justify-center p-6 text-center text-slate-100">
+        <Clock className="w-10 h-10 text-violet-400 mb-3 animate-spin" />
+        <p className="text-sm text-slate-400">Connecting to Kiosk Station...</p>
+      </div>
+    );
+  }
 
   if (!resource) {
     return (
@@ -459,11 +470,15 @@ export default function KioskPage() {
                   <Crown className="w-5 h-5 text-amber-400" />
                 </div>
                 <div className="mt-4 text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
-                  0 Paise
-                  <span className="text-sm font-normal text-slate-400">/hr</span>
+                  {activeMembership ? `${(activeMembership.remainingMinutes / 60).toFixed(1)} hrs` : "No Pass"}
+                  <span className="text-sm font-normal text-slate-400">
+                    {activeMembership ? " remaining" : " active"}
+                  </span>
                 </div>
                 <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                  Deducts from your prepaid monthly hours balance. Zero extra payment.
+                  {activeMembership
+                    ? `${activeMembership.name} — deducts from your prepaid hours balance.`
+                    : "Purchase a VIP Pass at reception to unlock prepaid hours."}
                 </p>
               </div>
             </div>

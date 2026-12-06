@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
+import { and, eq, gte } from "drizzle-orm";
+import { db, payments } from "@/lib/db";
 import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID, mockStore } from "@/lib/db/mock-store";
-import { computeCharge, DEFAULT_PRICING_PLANS } from "@/lib/domain/pricing";
+import { requireAuthSession } from "@/lib/auth/session";
+import { computeCharge } from "@/lib/domain/pricing";
 
 export async function GET() {
   try {
-    const db = getScopedDb(DEFAULT_TENANT_ID);
-    const resources = await db.getResources();
+    const auth = await requireAuthSession("view:live_board");
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const scoped = getScopedDb(auth.tenantId);
+    const resources = await scoped.getResources();
     const now = new Date();
 
-    // Map resources with live calculated stats
     const tableCards = await Promise.all(
       resources.map(async (r) => {
         let session: any = null;
@@ -18,21 +22,27 @@ export async function GET() {
         let invoice: any = null;
 
         if (r.currentSessionId) {
-          session = await db.getSessionById(r.currentSessionId);
+          session = await scoped.getSessionById(r.currentSessionId);
           if (session) {
             const startedAt = new Date(session.startedAt);
+            const effectiveEnd =
+              session.status === "paused" && session.lastPausedAt
+                ? new Date(session.lastPausedAt)
+                : session.endedAt
+                ? new Date(session.endedAt)
+                : now;
+
             elapsedSeconds = Math.max(
               0,
-              Math.floor((now.getTime() - startedAt.getTime()) / 1000) - session.pausedTotalSec
+              Math.floor((effectiveEnd.getTime() - startedAt.getTime()) / 1000) -
+                session.pausedTotalSec
             );
 
-            const plan =
-              DEFAULT_PRICING_PLANS.find((p) => p.resourceTypeCode === r.typeCode) ||
-              DEFAULT_PRICING_PLANS[0];
-
+            const plan = await scoped.getPlanConfigForResource(r, session.planId);
             const chargeResult = computeCharge({
               plan,
               startedAt: session.startedAt,
+              endedAt: effectiveEnd,
               now,
               pausedSec: session.pausedTotalSec,
             });
@@ -40,7 +50,7 @@ export async function GET() {
             runningAmountPaise = chargeResult.subtotalPaise;
 
             if (session.status === "billed" || r.status === "awaiting_payment") {
-              invoice = mockStore.invoices.find((inv) => inv.sessionId === session.id) || null;
+              invoice = await scoped.getInvoiceBySessionId(session.id);
             }
           }
         }
@@ -55,11 +65,18 @@ export async function GET() {
       })
     );
 
-    // Today's collection summary
-    const today = new Date().toISOString().split("T")[0];
-    const todayPayments = mockStore.payments.filter((p) =>
-      p.createdAt.startsWith(today)
-    );
+    // Today's collection summary from PostgreSQL
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayPayments = await db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, auth.tenantId),
+          eq(payments.status, "completed"),
+          gte(payments.createdAt, startOfDay)
+        )
+      );
 
     const todayCashPaise = todayPayments
       .filter((p) => p.method === "cash")
@@ -69,7 +86,11 @@ export async function GET() {
       .filter((p) => p.method === "upi")
       .reduce((sum, p) => sum + p.amountPaise, 0);
 
-    const todayTotalPaise = todayCashPaise + todayUpiPaise;
+    const todayOtherPaise = todayPayments
+      .filter((p) => p.method !== "cash" && p.method !== "upi")
+      .reduce((sum, p) => sum + p.amountPaise, 0);
+
+    const todayTotalPaise = todayCashPaise + todayUpiPaise + todayOtherPaise;
 
     const activeTablesCount = tableCards.filter(
       (c) => c.status === "running" || c.status === "stopping"

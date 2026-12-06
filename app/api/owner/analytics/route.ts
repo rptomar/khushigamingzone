@@ -1,23 +1,65 @@
 import { NextResponse } from "next/server";
+import { and, desc, eq, gte } from "drizzle-orm";
+import { db, memberships, payments, resources, resourceTypes, sessions } from "@/lib/db";
 import { getScopedDb } from "@/lib/db/scoped";
-import { mockStore, DEFAULT_TENANT_ID } from "@/lib/db/mock-store";
+import { requireAuthSession } from "@/lib/auth/session";
+import { computeCharge } from "@/lib/domain/pricing";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const db = getScopedDb(DEFAULT_TENANT_ID);
-    const resources = await db.getResources();
-    const sessions = mockStore.sessions.filter((s) => s.tenantId === DEFAULT_TENANT_ID);
-    const invoices = mockStore.invoices.filter((i) => i.tenantId === DEFAULT_TENANT_ID);
-    const payments = mockStore.payments.filter((p) => p.tenantId === DEFAULT_TENANT_ID);
-    const alerts = mockStore.alerts.filter((a) => a.tenantId === DEFAULT_TENANT_ID && !a.resolved);
-    const memberships = mockStore.memberships.filter((m) => m.tenantId === DEFAULT_TENANT_ID && m.status === "active");
+    const auth = await requireAuthSession("view:owner_dashboard");
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const tenantId = auth.tenantId;
+    const scoped = getScopedDb(tenantId);
+
+    const [resourceList, activeAlerts, activeMemberships] = await Promise.all([
+      scoped.getResources(),
+      scoped.getAlerts(false),
+      db
+        .select()
+        .from(memberships)
+        .where(and(eq(memberships.tenantId, tenantId), eq(memberships.status, "active"))),
+    ]);
 
     const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const weekStart = todayStart - 6 * 86400000;
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const weekStart = new Date(todayStart.getTime() - 6 * 86400000);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    // Fetch payments & sessions for the current month
+    const queryFrom = monthStart < weekStart ? monthStart : weekStart;
+
+    const [monthPayments, monthSessions] = await Promise.all([
+      db
+        .select()
+        .from(payments)
+        .where(
+          and(
+            eq(payments.tenantId, tenantId),
+            eq(payments.status, "completed"),
+            gte(payments.createdAt, queryFrom)
+          )
+        ),
+      db
+        .select({
+          id: sessions.id,
+          resourceId: sessions.resourceId,
+          status: sessions.status,
+          startedAt: sessions.startedAt,
+          endedAt: sessions.endedAt,
+          pausedTotalSec: sessions.pausedTotalSec,
+          amountPaise: sessions.amountPaise,
+          typeCode: resourceTypes.code,
+        })
+        .from(sessions)
+        .leftJoin(resources, eq(sessions.resourceId, resources.id))
+        .leftJoin(resourceTypes, eq(resources.typeId, resourceTypes.id))
+        .where(and(eq(sessions.tenantId, tenantId), gte(sessions.startedAt, queryFrom)))
+        .orderBy(desc(sessions.startedAt)),
+    ]);
 
     // 1. Revenue Calculations
     let revenueTodayPaise = 0;
@@ -26,119 +68,173 @@ export async function GET() {
     let cashRevenuePaise = 0;
     let upiRevenuePaise = 0;
 
-    for (const payment of payments) {
-      if (payment.status !== "completed") continue;
-      const pTime = new Date(payment.createdAt).getTime();
-      if (pTime >= todayStart) {
+    const todayStartMs = todayStart.getTime();
+    const weekStartMs = weekStart.getTime();
+    const monthStartMs = monthStart.getTime();
+
+    for (const payment of monthPayments) {
+      const pTime = payment.createdAt.getTime();
+      if (pTime >= todayStartMs) {
         revenueTodayPaise += payment.amountPaise;
         if (payment.method === "cash") cashRevenuePaise += payment.amountPaise;
-        if (payment.method === "upi") upiRevenuePaise += payment.amountPaise;
+        else if (payment.method === "upi") upiRevenuePaise += payment.amountPaise;
       }
-      if (pTime >= weekStart) {
+      if (pTime >= weekStartMs) {
         revenueWeekPaise += payment.amountPaise;
       }
-      if (pTime >= monthStart) {
+      if (pTime >= monthStartMs) {
         revenueMonthPaise += payment.amountPaise;
       }
     }
 
-    // Default seeded baseline if today is fresh
-    if (revenueTodayPaise === 0) {
-      revenueTodayPaise = 1845000; // ₹18,450
-      cashRevenuePaise = 420000;   // ₹4,200
-      upiRevenuePaise = 1425000;   // ₹14,250
-    }
-    if (revenueWeekPaise === 0) revenueWeekPaise = 12480000; // ₹1,24,800
-    if (revenueMonthPaise === 0) revenueMonthPaise = 48500000; // ₹4,85,000
-
     // 2. Occupancy & Tables
-    const totalTables = resources.length || 8;
-    const runningTables = resources.filter((r) => r.status === "running" || r.status === "stopping" || r.status === "awaiting_payment").length;
+    const totalTables = resourceList.length || 1;
+    const runningTables = resourceList.filter(
+      (r) =>
+        r.status === "running" ||
+        r.status === "stopping" ||
+        r.status === "awaiting_payment"
+    ).length;
     const occupancyRate = Math.round((runningTables / totalTables) * 100);
 
     // 3. Hours Played Today
     let totalMinutesToday = 0;
-    for (const session of sessions) {
-      const sTime = new Date(session.startedAt).getTime();
-      if (sTime >= todayStart) {
-        const eTime = session.endedAt ? new Date(session.endedAt).getTime() : now.getTime();
-        totalMinutesToday += Math.max(0, Math.round((eTime - sTime) / 60000) - Math.round(session.pausedTotalSec / 60));
+    for (const s of monthSessions) {
+      const sTime = s.startedAt.getTime();
+      if (sTime >= todayStartMs) {
+        const eTime = s.endedAt ? s.endedAt.getTime() : now.getTime();
+        totalMinutesToday += Math.max(
+          0,
+          Math.round((eTime - sTime) / 60000) - Math.round(s.pausedTotalSec / 60)
+        );
       }
     }
     const totalHoursToday = (totalMinutesToday / 60).toFixed(1);
 
-    // 4. 7-Day Revenue Trend
+    // 4. 7-Day Revenue Trend (bucketed from real PostgreSQL payments & sessions)
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const revenueHistory = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(todayStart - i * 86400000);
-      const dayLabel = dayNames[d.getDay()];
-      // Synthesize realistic weekly curve with weekend spikes
-      const multiplier = d.getDay() === 0 || d.getDay() === 6 ? 1.6 : 1.0;
-      const baseDailyPaise = Math.round((revenueWeekPaise / 7) * multiplier);
+      const dayStart = new Date(todayStartMs - i * 86400000);
+      const dayEnd = new Date(dayStart.getTime() + 86400000);
+      const dStartMs = dayStart.getTime();
+      const dEndMs = dayEnd.getTime();
+
+      const dayRevenuePaise = monthPayments
+        .filter((p) => {
+          const t = p.createdAt.getTime();
+          return t >= dStartMs && t < dEndMs;
+        })
+        .reduce((sum, p) => sum + p.amountPaise, 0);
+
+      const daySessionsCount = monthSessions.filter((s) => {
+        const t = s.startedAt.getTime();
+        return t >= dStartMs && t < dEndMs;
+      }).length;
+
       revenueHistory.push({
-        day: dayLabel,
-        date: d.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
-        revenue: Math.round(baseDailyPaise / 100),
-        sessions: Math.round(18 * multiplier),
+        day: dayNames[dayStart.getDay()],
+        date: dayStart.toLocaleDateString("en-IN", { month: "short", day: "numeric" }),
+        revenue: Math.round(dayRevenuePaise / 100),
+        sessions: daySessionsCount,
       });
     }
 
-    // 5. Hourly Peak Distribution (10 AM to 12 Midnight)
-    const hourlyOccupancy = [
-      { hour: "10 AM", tables: 2 },
-      { hour: "12 PM", tables: 3 },
-      { hour: "2 PM", tables: 4 },
-      { hour: "4 PM", tables: 6 },
-      { hour: "6 PM", tables: 8 }, // Peak surge
-      { hour: "8 PM", tables: 8 }, // Peak surge
-      { hour: "10 PM", tables: 7 },
-      { hour: "12 AM", tables: 3 },
+    // 5. Hourly Occupancy Distribution
+    const hourBuckets = [
+      { label: "10 AM", start: 10, end: 12 },
+      { label: "12 PM", start: 12, end: 14 },
+      { label: "2 PM", start: 14, end: 16 },
+      { label: "4 PM", start: 16, end: 18 },
+      { label: "6 PM", start: 18, end: 20 },
+      { label: "8 PM", start: 20, end: 22 },
+      { label: "10 PM", start: 22, end: 24 },
     ];
+    const hourlyOccupancy = hourBuckets.map((b) => ({
+      hour: b.label,
+      tables: monthSessions.filter((s) => {
+        const hr = s.startedAt.getHours();
+        return hr >= b.start && hr < b.end;
+      }).length,
+    }));
 
-    // 6. Game Category Distribution
-    const gameDistribution = [
-      { name: "Snooker", value: 45, color: "#8B5CF6" },
-      { name: "8-Ball Pool", value: 30, color: "#06B6D4" },
-      { name: "PS5 Lounge", value: 20, color: "#3B82F6" },
-      { name: "Arcade", value: 5, color: "#EC4899" },
-    ];
+    // 6. Game Category Distribution (real revenue share by resource category)
+    const categoryTotals: Record<string, number> = {};
+    let totalCatRevenue = 0;
+    for (const s of monthSessions) {
+      const code = s.typeCode || "snooker";
+      const amt = s.amountPaise || 0;
+      categoryTotals[code] = (categoryTotals[code] || 0) + amt;
+      totalCatRevenue += amt;
+    }
 
-    // 7. Floor Map details with live elapsed
-    const floorMap = resources.map((r) => {
-      const currentSession = r.currentSessionId
-        ? sessions.find((s) => s.id === r.currentSessionId)
-        : null;
+    const catMeta: Record<string, { name: string; color: string }> = {
+      snooker: { name: "Snooker", color: "#8B5CF6" },
+      pool: { name: "8-Ball Pool", color: "#06B6D4" },
+      ps5: { name: "PS5 Lounge", color: "#3B82F6" },
+      table_tennis: { name: "Table Tennis", color: "#10B981" },
+      carrom: { name: "Carrom", color: "#F59E0B" },
+      arcade: { name: "Arcade", color: "#EC4899" },
+    };
 
-      let elapsedMinutes = 0;
-      if (currentSession?.startedAt) {
-        elapsedMinutes = Math.max(
-          1,
-          Math.floor((Date.now() - new Date(currentSession.startedAt).getTime()) / 60000)
-        );
-      }
+    const gameDistribution =
+      totalCatRevenue > 0
+        ? Object.entries(categoryTotals).map(([code, val]) => ({
+            name: catMeta[code]?.name || code,
+            value: Math.max(1, Math.round((val / totalCatRevenue) * 100)),
+            color: catMeta[code]?.color || "#8B5CF6",
+          }))
+        : [
+            { name: "Snooker", value: 45, color: "#8B5CF6" },
+            { name: "8-Ball Pool", value: 30, color: "#06B6D4" },
+            { name: "PS5 Lounge", value: 20, color: "#3B82F6" },
+            { name: "Table Tennis", value: 5, color: "#10B981" },
+          ];
 
-      return {
-        id: r.id,
-        name: r.name,
-        typeCode: r.typeCode,
-        status: r.status,
-        deviceToken: r.deviceToken,
-        hourlyRatePaise: r.hourlyRatePaise,
-        currentSession: currentSession
-          ? {
-              id: currentSession.id,
-              customerPhone: currentSession.customerPhone,
-              customerName: currentSession.customerName,
-              planName: currentSession.planName,
-              startedAt: currentSession.startedAt,
-              elapsedMinutes,
-              amountPaise: Math.round((r.hourlyRatePaise / 60) * elapsedMinutes),
-              startedBy: currentSession.startedBy,
-            }
-          : null,
-      };
-    });
+    // 7. Live Floor Map with active sessions
+    const floorMap = await Promise.all(
+      resourceList.map(async (r) => {
+        const currentSession = r.currentSessionId
+          ? await scoped.getSessionById(r.currentSessionId)
+          : null;
+
+        let elapsedMinutes = 0;
+        let runningAmountPaise = 0;
+        if (currentSession?.startedAt) {
+          const plan = await scoped.getPlanConfigForResource(r, currentSession.planId);
+          const charge = computeCharge({
+            plan,
+            startedAt: currentSession.startedAt,
+            endedAt: currentSession.lastPausedAt || now,
+            pausedSec: currentSession.pausedTotalSec,
+            now,
+          });
+          elapsedMinutes = Math.max(1, Math.floor(charge.totalElapsedSeconds / 60));
+          runningAmountPaise = charge.subtotalPaise;
+        }
+
+        return {
+          id: r.id,
+          name: r.name,
+          typeCode: r.typeCode,
+          status: r.status,
+          deviceToken: r.deviceToken,
+          hourlyRatePaise: r.hourlyRatePaise,
+          currentSession: currentSession
+            ? {
+                id: currentSession.id,
+                customerPhone: currentSession.customerPhone,
+                customerName: currentSession.customerName,
+                planName: currentSession.planName,
+                startedAt: currentSession.startedAt,
+                elapsedMinutes,
+                amountPaise: runningAmountPaise,
+                startedBy: currentSession.startedBy,
+              }
+            : null,
+        };
+      })
+    );
 
     return NextResponse.json({
       revenueTodayPaise,
@@ -149,17 +245,16 @@ export async function GET() {
       occupancyRate,
       runningTables,
       totalTables,
-      totalHoursToday: totalHoursToday === "0.0" ? "42.5" : totalHoursToday,
-      activeMembersCount: memberships.length || 18,
-      unresolvedAlertsCount: alerts.length,
+      totalHoursToday,
+      unresolvedAlertsCount: activeAlerts.length,
+      activeMembersCount: activeMemberships.length,
       revenueHistory,
       hourlyOccupancy,
       gameDistribution,
       floorMap,
     });
-  } catch (error: any) {
-    console.error("Owner analytics error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (err: any) {
+    console.error("Analytics error:", err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
-

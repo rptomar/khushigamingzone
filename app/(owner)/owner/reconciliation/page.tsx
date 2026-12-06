@@ -33,7 +33,7 @@ export default function CashReconciliationPage() {
   const [auditNotes, setAuditNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const expectedPaise = data?.expectedCashPaise || 420000;
+  const expectedPaise = data?.expectedCashPaise ?? 0;
 
   // Calculate physical total in rupees and paise
   const countedRupees =

@@ -1,91 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { signSessionToken, AUTH_COOKIE_NAME } from "@/lib/auth/jwt";
+import { eq } from "drizzle-orm";
+import { db, users, auditLog } from "@/lib/db";
+import { signSessionToken, verifyPassword, AUTH_COOKIE_NAME } from "@/lib/auth/jwt";
+import { DEFAULT_TENANT_ID, DEFAULT_OUTLET_ID } from "@/lib/auth/session";
 import type { Role } from "@/lib/rbac";
-import { DEFAULT_TENANT_ID, DEFAULT_OUTLET_ID } from "@/lib/db/mock-store";
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
 });
-
-const DEMO_USERS: Record<
-  string,
-  {
-    id: string;
-    name: string;
-    role: Role;
-    tenantId: string;
-    outletIds: string[];
-    password: string;
-  }
-> = {
-  "superadmin@ps07gaming.com": {
-    id: "usr-admin-0",
-    name: "Platform Super Admin",
-    role: "super_admin",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "admin123",
-  },
-  "owner@ps07gaming.com": {
-    id: "usr-owner-1",
-    name: "Ps07 Owner (Vikram)",
-    role: "owner",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "owner123",
-  },
-  "manager@ps07gaming.com": {
-    id: "usr-manager-1",
-    name: "Sanjay Manager",
-    role: "manager",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "manager123",
-  },
-  "reception@ps07gaming.com": {
-    id: "usr-staff-1",
-    name: "Ramesh Receptionist",
-    role: "receptionist",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "reception123",
-  },
-  // Backward-compatible fallback aliases
-  "superadmin@khushigaming.com": {
-    id: "usr-admin-0",
-    name: "Platform Super Admin",
-    role: "super_admin",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "admin123",
-  },
-  "owner@khushigaming.com": {
-    id: "usr-owner-1",
-    name: "Ps07 Owner (Vikram)",
-    role: "owner",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "owner123",
-  },
-  "manager@khushigaming.com": {
-    id: "usr-manager-1",
-    name: "Sanjay Manager",
-    role: "manager",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "manager123",
-  },
-  "reception@khushigaming.com": {
-    id: "usr-staff-1",
-    name: "Ramesh Receptionist",
-    role: "receptionist",
-    tenantId: DEFAULT_TENANT_ID,
-    outletIds: [DEFAULT_OUTLET_ID],
-    password: "reception123",
-  },
-};
 
 export async function POST(req: Request) {
   try {
@@ -95,20 +19,52 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid credentials format" }, { status: 400 });
     }
 
-    const { email, password } = parsed.data;
-    const user = DEMO_USERS[email.toLowerCase()];
+    let normalizedEmail = parsed.data.email.toLowerCase().trim();
+    if (normalizedEmail.endsWith("@khushigaming.com")) {
+      normalizedEmail = normalizedEmail.replace("@khushigaming.com", "@ps07gaming.com");
+    }
 
-    if (!user || user.password !== password) {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, normalizedEmail))
+      .limit(1);
+
+    if (!user || !user.active) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
+    const isValid = await verifyPassword(parsed.data.password, user.passwordHash);
+    if (!isValid) {
+      return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+    }
+
+    const tenantId = user.tenantId || DEFAULT_TENANT_ID;
+    const outletIds = Array.isArray(user.outletIds) && user.outletIds.length > 0
+      ? user.outletIds
+      : [DEFAULT_OUTLET_ID];
+
     const token = await signSessionToken({
       userId: user.id,
-      role: user.role,
-      tenantId: user.tenantId,
-      outletIds: user.outletIds,
+      role: user.role as Role,
+      tenantId,
+      outletIds,
       name: user.name,
-      email: email.toLowerCase(),
+      email: user.email,
+    });
+
+    // Audit login event
+    await db.insert(auditLog).values({
+      tenantId,
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: user.role,
+      action: "login",
+      entity: "user",
+      entityId: user.id,
+      reason: "Staff portal password authentication",
+      ipAddress: req.headers.get("x-forwarded-for") || "unknown",
+      userAgent: req.headers.get("user-agent") || "unknown",
     });
 
     const response = NextResponse.json({
@@ -116,26 +72,25 @@ export async function POST(req: Request) {
       user: {
         id: user.id,
         name: user.name,
-        email,
+        email: user.email,
         role: user.role,
-        tenantId: user.tenantId,
+        tenantId,
       },
     });
 
-    // Set secure httpOnly cookie
     response.cookies.set({
       name: AUTH_COOKIE_NAME,
       value: token,
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60, // 7 days
       path: "/",
+      maxAge: 60 * 60 * 24 * 7, // 7 days
     });
 
     return response;
   } catch (err: any) {
+    console.error("Login error:", err);
     return NextResponse.json({ error: err.message || "Login failed" }, { status: 500 });
   }
 }
-

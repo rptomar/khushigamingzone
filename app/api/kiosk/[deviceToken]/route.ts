@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID, mockStore } from "@/lib/db/mock-store";
-import { computeCharge, DEFAULT_PRICING_PLANS } from "@/lib/domain/pricing";
-import QRCode from "qrcode";
+import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
+import { computeCharge } from "@/lib/domain/pricing";
+import { getPaymentProvider } from "@/lib/providers/payment";
 
 export async function GET(
   req: Request,
@@ -10,59 +9,71 @@ export async function GET(
 ) {
   try {
     const { deviceToken } = await params;
-    const db = getScopedDb(DEFAULT_TENANT_ID);
-    const resource = await db.getResourceByDeviceToken(deviceToken);
+    const device = await resolveDeviceByToken(deviceToken);
 
-    if (!resource) {
-      return NextResponse.json({ error: "Device token not recognized" }, { status: 404 });
+    if (!device) {
+      return NextResponse.json(
+        { error: "Kiosk device token is invalid or revoked" },
+        { status: 404 }
+      );
     }
 
-    const activeSession = await db.getActiveSessionForResource(resource.id);
+    const scoped = getScopedDb(device.tenantId);
+    const resource = await scoped.getResourceById(device.resourceId);
 
-    let runningAmountPaise = 0;
+    if (!resource) {
+      return NextResponse.json({ error: "Resource not found for device" }, { status: 404 });
+    }
+
+    const activeSession = await scoped.getActiveSessionForResource(resource.id);
+    const now = new Date();
     let elapsedSeconds = 0;
-    let upiQrDataUrl: string | null = null;
+    let runningAmountPaise = 0;
     let invoiceData: any = null;
+    let upiQrDataUrl: string | null = null;
 
     if (activeSession) {
-      const now = new Date();
       const startedAt = new Date(activeSession.startedAt);
+      const effectiveEnd =
+        activeSession.status === "paused" && activeSession.lastPausedAt
+          ? new Date(activeSession.lastPausedAt)
+          : activeSession.endedAt
+          ? new Date(activeSession.endedAt)
+          : now;
+
       elapsedSeconds = Math.max(
         0,
-        Math.floor((now.getTime() - startedAt.getTime()) / 1000) - (activeSession.pausedTotalSec || 0)
+        Math.floor((effectiveEnd.getTime() - startedAt.getTime()) / 1000) -
+          activeSession.pausedTotalSec
       );
 
-      // Find pricing plan
-      const plan =
-        DEFAULT_PRICING_PLANS.find((p) => p.resourceTypeCode === resource.typeCode) ||
-        DEFAULT_PRICING_PLANS[0];
-
+      const plan = await scoped.getPlanConfigForResource(resource, activeSession.planId);
       const chargeResult = computeCharge({
-        plan: {
-          ...plan,
-          rounding: "up",
-        },
+        plan,
         startedAt: activeSession.startedAt,
+        endedAt: effectiveEnd,
         now,
         pausedSec: activeSession.pausedTotalSec,
       });
 
       runningAmountPaise = chargeResult.subtotalPaise;
 
-      // If session is billed, fetch or generate invoice & UPI QR deep link
+      // If session is billed, fetch invoice & generate dynamic UPI QR from tenant VPA
       if (activeSession.status === "billed" || resource.status === "awaiting_payment") {
-        const invoice = mockStore.invoices.find((inv) => inv.sessionId === activeSession.id);
+        const invoice = await scoped.getInvoiceBySessionId(activeSession.id);
         if (invoice) {
           invoiceData = invoice;
-          const upiDeepLink = `upi://pay?pa=ps07gaming@upi&pn=Ps07%20Gaming%20Arena&am=${(
-            invoice.totalPaise / 100
-          ).toFixed(2)}&tn=Session%20${resource.name}&tr=${invoice.invoiceNo}`;
-
-          upiQrDataUrl = await QRCode.toDataURL(upiDeepLink, {
-            margin: 2,
-            width: 280,
-            color: { dark: "#0F172A", light: "#FFFFFF" },
+          const tenant = await scoped.getTenant();
+          const paymentProvider = getPaymentProvider();
+          const qrResult = await paymentProvider.createUpiQr({
+            invoiceId: invoice.id,
+            invoiceNo: invoice.invoiceNo,
+            amountPaise: invoice.totalPaise,
+            upiVpa: tenant?.upiVpa || "ps07gaming@upi",
+            merchantName: tenant?.name || "Ps07 Gaming Arena",
+            note: `Session ${resource.name}`,
           });
+          upiQrDataUrl = qrResult.qrDataUrl;
         }
       }
     }
@@ -76,6 +87,9 @@ export async function GET(
       upiQrDataUrl,
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Failed to fetch kiosk state" }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || "Failed to fetch kiosk state" },
+      { status: 500 }
+    );
   }
 }

@@ -1,21 +1,25 @@
 import { NextResponse } from "next/server";
-import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/db/mock-store";
+import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
 
 export async function POST(
-  req: Request,
+  _req: Request,
   { params }: { params: Promise<{ deviceToken: string }> }
 ) {
   try {
     const { deviceToken } = await params;
-    const db = getScopedDb(DEFAULT_TENANT_ID);
-    const resource = await db.getResourceByDeviceToken(deviceToken);
+    const device = await resolveDeviceByToken(deviceToken);
+    if (!device) {
+      return NextResponse.json({ error: "Device not found" }, { status: 404 });
+    }
+
+    const scoped = getScopedDb(device.tenantId);
+    const resource = await scoped.getResourceById(device.resourceId);
 
     if (!resource || !resource.currentSessionId) {
       return NextResponse.json({ error: "No active session on this device" }, { status: 400 });
     }
 
-    const session = await db.requestStopSession(
+    const session = await scoped.requestStopSession(
       resource.currentSessionId,
       "Customer pressed End Session on tablet kiosk"
     );
@@ -25,4 +29,3 @@ export async function POST(
     return NextResponse.json({ error: err.message || "Failed to request session stop" }, { status: 500 });
   }
 }
-

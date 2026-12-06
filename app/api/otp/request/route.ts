@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getOtpProvider } from "@/lib/providers/otp";
+import { resolveDeviceByToken } from "@/lib/db/scoped";
+import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
 
 const requestOtpSchema = z.object({
   phone: z.string().min(10).max(15).regex(/^[0-9]+$/, "Phone must contain only digits"),
-  tenantId: z.string().optional(),
+  deviceToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -18,8 +20,16 @@ export async function POST(req: Request) {
       );
     }
 
+    let tenantId = DEFAULT_TENANT_ID;
+    if (parsed.data.deviceToken) {
+      const device = await resolveDeviceByToken(parsed.data.deviceToken);
+      if (device) {
+        tenantId = device.tenantId;
+      }
+    }
+
     const provider = getOtpProvider();
-    const result = await provider.sendOtp(parsed.data.phone, parsed.data.tenantId);
+    const result = await provider.sendOtp(parsed.data.phone, tenantId);
 
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 429 });
@@ -37,4 +47,3 @@ export async function POST(req: Request) {
     );
   }
 }
-

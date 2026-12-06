@@ -243,7 +243,7 @@ export default function LoginPage() {
             <p className="text-xs text-slate-500">
               Need table kiosk screen?{" "}
               <Link
-                href="/kiosk/token_snooker_1"
+                href="/kiosk/kiosk-snooker-1"
                 className="text-violet-400 hover:underline font-medium"
               >
                 Launch Kiosk for Table 1 &rarr;

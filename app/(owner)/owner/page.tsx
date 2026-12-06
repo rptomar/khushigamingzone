@@ -224,7 +224,7 @@ export default function OwnerDashboardPage() {
               </p>
             </div>
             <span className="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
-              Avg ₹17.8k / day
+              Avg {formatPaise(Math.round((analytics.revenueWeekPaise || 0) / 7))} / day
             </span>
           </div>
 

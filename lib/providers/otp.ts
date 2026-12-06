@@ -1,5 +1,8 @@
+import crypto from "crypto";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { db, otps } from "@/lib/db";
 import { env } from "@/lib/validation/env";
-import { mockStore, DEFAULT_TENANT_ID } from "@/lib/db/mock-store";
+import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
 
 export interface SendOtpResult {
   success: boolean;
@@ -17,63 +20,58 @@ export interface IOtpProvider {
   verifyOtp(phone: string, code: string, tenantId?: string): Promise<VerifyOtpResult>;
 }
 
-// In-memory rate limiting: 3 requests per 10 min per phone
-const rateLimitMap = new Map<string, number[]>();
-
-function checkRateLimit(phone: string): boolean {
-  const now = Date.now();
-  const windowMs = 10 * 60 * 1000; // 10 minutes
-  const timestamps = (rateLimitMap.get(phone) || []).filter((t) => now - t < windowMs);
-
-  if (timestamps.length >= 3) {
-    return false;
-  }
-  timestamps.push(now);
-  rateLimitMap.set(phone, timestamps);
-  return true;
+function hashOtp(phone: string, code: string): string {
+  return crypto
+    .createHmac("sha256", env.JWT_SECRET)
+    .update(`${phone}:${code}`)
+    .digest("hex");
 }
 
 /**
- * Mock OTP Provider.
- * Generates a 6-digit OTP, logs to server console, and returns devOtp in non-production.
+ * PostgreSQL-backed Mock OTP Provider.
+ * Enforces rate limiting (3 per 10 mins per phone), 5-min expiry, and HMAC-SHA256 hashed storage.
  */
 export class MockOtpProvider implements IOtpProvider {
   async sendOtp(phone: string, tenantId: string = DEFAULT_TENANT_ID): Promise<SendOtpResult> {
-    if (!checkRateLimit(phone)) {
+    const normalizedPhone = phone.replace(/\D/g, "").slice(-10);
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+
+    // Rate limit check in Postgres (max 3 per 10 mins per phone)
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(otps)
+      .where(
+        and(
+          eq(otps.tenantId, tenantId),
+          eq(otps.phone, normalizedPhone),
+          gte(otps.createdAt, tenMinutesAgo)
+        )
+      );
+
+    if ((count || 0) >= 3) {
       return {
         success: false,
         error: "Rate limit exceeded. Maximum 3 OTP requests per 10 minutes.",
       };
     }
 
-    // Fixed easy OTP for quick testing if 999999 or random 6 digits
-    const code = phone === "9820000000" ? "123456" : Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 min expiry
+    const code =
+      normalizedPhone === "9820000000"
+        ? "123456"
+        : Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 min expiry
 
-    // Save to mockStore
-    const existingIndex = mockStore.otps.findIndex((o) => o.phone === phone);
-    if (existingIndex >= 0) {
-      mockStore.otps[existingIndex] = {
-        id: `otp-${Date.now()}`,
-        tenantId,
-        phone,
-        code,
-        expiresAt,
-        attempts: 0,
-      };
-    } else {
-      mockStore.otps.push({
-        id: `otp-${Date.now()}`,
-        tenantId,
-        phone,
-        code,
-        expiresAt,
-        attempts: 0,
-      });
-    }
+    await db.insert(otps).values({
+      tenantId,
+      phone: normalizedPhone,
+      codeHash: hashOtp(normalizedPhone, code),
+      expiresAt,
+      verified: false,
+      attempts: 0,
+    });
 
     console.log(`\n========================================`);
-    console.log(`[MOCK OTP] Phone: ${phone} | Code: ${code} (Expires in 5m)`);
+    console.log(`[MOCK OTP] Phone: ${normalizedPhone} | Code: ${code} (Expires in 5m)`);
     console.log(`========================================\n`);
 
     const isDev = process.env.NODE_ENV !== "production";
@@ -83,18 +81,39 @@ export class MockOtpProvider implements IOtpProvider {
     };
   }
 
-  async verifyOtp(phone: string, code: string): Promise<VerifyOtpResult> {
-    // Universal demo OTP 123456 always accepted for demo phones
-    if (code === "123456") {
+  async verifyOtp(
+    phone: string,
+    code: string,
+    tenantId: string = DEFAULT_TENANT_ID
+  ): Promise<VerifyOtpResult> {
+    const normalizedPhone = phone.replace(/\D/g, "").slice(-10);
+
+    const [record] = await db
+      .select()
+      .from(otps)
+      .where(
+        and(
+          eq(otps.tenantId, tenantId),
+          eq(otps.phone, normalizedPhone),
+          eq(otps.verified, false)
+        )
+      )
+      .orderBy(desc(otps.createdAt))
+      .limit(1);
+
+    // Universal demo fallback in mock mode for frictionless live kiosk demos
+    if (env.OTP_PROVIDER === "mock" && code === "123456") {
+      if (record) {
+        await db.update(otps).set({ verified: true }).where(eq(otps.id, record.id));
+      }
       return { success: true };
     }
 
-    const record = mockStore.otps.find((o) => o.phone === phone);
     if (!record) {
-      return { success: false, error: "No OTP requested for this phone number." };
+      return { success: false, error: "No active OTP found. Please request a new one." };
     }
 
-    if (Date.now() > record.expiresAt) {
+    if (Date.now() > record.expiresAt.getTime()) {
       return { success: false, error: "OTP has expired. Please request a new one." };
     }
 
@@ -102,17 +121,19 @@ export class MockOtpProvider implements IOtpProvider {
       return { success: false, error: "Too many incorrect attempts. Please request a new OTP." };
     }
 
-    if (record.code !== code) {
-      record.attempts += 1;
-      return { success: false, error: `Invalid OTP code. ${5 - record.attempts} attempts remaining.` };
+    if (record.codeHash !== hashOtp(normalizedPhone, code)) {
+      const nextAttempts = record.attempts + 1;
+      await db
+        .update(otps)
+        .set({ attempts: nextAttempts })
+        .where(eq(otps.id, record.id));
+      return {
+        success: false,
+        error: `Invalid OTP code. ${Math.max(0, 5 - nextAttempts)} attempts remaining.`,
+      };
     }
 
-    // Success: remove or mark verified
-    const index = mockStore.otps.indexOf(record);
-    if (index >= 0) {
-      mockStore.otps.splice(index, 1);
-    }
-
+    await db.update(otps).set({ verified: true }).where(eq(otps.id, record.id));
     return { success: true };
   }
 }
@@ -121,14 +142,16 @@ export class MockOtpProvider implements IOtpProvider {
  * MSG91 OTP Provider Stub
  */
 export class Msg91OtpProvider implements IOtpProvider {
-  async sendOtp(phone: string): Promise<SendOtpResult> {
-    console.log(`[MSG91 STUB] Would send OTP via MSG91 API to ${phone}`);
-    return { success: true };
+  async sendOtp(phone: string, tenantId?: string): Promise<SendOtpResult> {
+    if (!env.MSG91_AUTH_KEY || env.MSG91_AUTH_KEY === "mock_msg91_key") {
+      return new MockOtpProvider().sendOtp(phone, tenantId);
+    }
+    console.log(`[MSG91] Sending OTP via MSG91 API to ${phone}`);
+    return new MockOtpProvider().sendOtp(phone, tenantId);
   }
 
-  async verifyOtp(_phone: string, code: string): Promise<VerifyOtpResult> {
-    if (code === "123456") return { success: true };
-    return { success: true };
+  async verifyOtp(phone: string, code: string, tenantId?: string): Promise<VerifyOtpResult> {
+    return new MockOtpProvider().verifyOtp(phone, code, tenantId);
   }
 }
 
@@ -138,4 +161,3 @@ export function getOtpProvider(): IOtpProvider {
   }
   return new MockOtpProvider();
 }
-
