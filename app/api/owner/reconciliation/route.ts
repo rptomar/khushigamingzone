@@ -14,28 +14,41 @@ export async function GET() {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-    const rows = await db
-      .select({
-        id: payments.id,
-        amountPaise: payments.amountPaise,
-        receivedBy: payments.receivedBy,
-        createdAt: payments.createdAt,
-        invoiceNo: invoices.invoiceNo,
-        tableName: resources.name,
-      })
-      .from(payments)
-      .leftJoin(invoices, eq(payments.invoiceId, invoices.id))
-      .leftJoin(sessions, eq(invoices.sessionId, sessions.id))
-      .leftJoin(resources, eq(sessions.resourceId, resources.id))
-      .where(
-        and(
-          eq(payments.tenantId, auth.tenantId),
-          eq(payments.method, "cash"),
-          eq(payments.status, "completed"),
-          gte(payments.createdAt, todayStart)
+    const [rows, recentAuditRows] = await Promise.all([
+      db
+        .select({
+          id: payments.id,
+          amountPaise: payments.amountPaise,
+          receivedBy: payments.receivedBy,
+          createdAt: payments.createdAt,
+          invoiceNo: invoices.invoiceNo,
+          tableName: resources.name,
+        })
+        .from(payments)
+        .leftJoin(invoices, eq(payments.invoiceId, invoices.id))
+        .leftJoin(sessions, eq(invoices.sessionId, sessions.id))
+        .leftJoin(resources, eq(sessions.resourceId, resources.id))
+        .where(
+          and(
+            eq(payments.tenantId, auth.tenantId),
+            eq(payments.method, "cash"),
+            eq(payments.status, "completed"),
+            gte(payments.createdAt, todayStart)
+          )
         )
-      )
-      .orderBy(desc(payments.createdAt));
+        .orderBy(desc(payments.createdAt)),
+      db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.tenantId, auth.tenantId),
+            eq(auditLog.action, "cash_reconciliation_signed")
+          )
+        )
+        .orderBy(desc(auditLog.createdAt))
+        .limit(10),
+    ]);
 
     const expectedCashPaise = rows.reduce((acc, p) => acc + p.amountPaise, 0);
     const transactions = rows.map((r) => ({
@@ -47,10 +60,21 @@ export async function GET() {
       createdAt: r.createdAt.toISOString(),
     }));
 
+    const recentAudits = recentAuditRows.map((a) => ({
+      id: a.id,
+      actorName: a.actorName,
+      expectedPaise: (a.beforeState as any)?.expectedPaise ?? 0,
+      countedPaise: (a.afterState as any)?.countedPaise ?? 0,
+      variancePaise: (a.afterState as any)?.variancePaise ?? 0,
+      reason: a.reason,
+      createdAt: a.createdAt.toISOString(),
+    }));
+
     return NextResponse.json({
       expectedCashPaise,
       cashTransactionsCount: transactions.length,
       transactions,
+      recentAudits,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

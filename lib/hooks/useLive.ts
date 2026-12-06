@@ -2,11 +2,19 @@
 
 import useSWR, { SWRConfiguration } from "swr";
 
+class LiveHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const fetcher = async (url: string) => {
   const res = await fetch(url);
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || `HTTP error ${res.status}`);
+    throw new LiveHttpError(errorData.error || `HTTP error ${res.status}`, res.status);
   }
   return res.json();
 };
@@ -26,17 +34,21 @@ export function useLive<T = any>(
       refreshInterval: 3000, // 3s polling for live boards as per spec
       revalidateOnFocus: true,
       dedupingInterval: 1500,
+      shouldRetryOnError: (err: any) => err?.status !== 401 && err?.status !== 403,
       ...options,
     }
   );
 
+  const httpStatus: number | null = (error as any)?.status || null;
+
   return {
     data,
     error,
+    httpStatus,
+    isAuthError: httpStatus === 401 || httpStatus === 403,
     isLoading,
     isValidating,
-    isReconnecting: !!error || (isValidating && !data),
+    isReconnecting: (!!error && httpStatus !== 401 && httpStatus !== 403) || (isValidating && !data),
     mutate,
   };
 }
-

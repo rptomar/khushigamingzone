@@ -1,8 +1,9 @@
 import React from "react";
 import Link from "next/link";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
+import { SessionGuardBar } from "@/components/premium/SessionGuardBar";
 import { Button } from "@/components/ui/button";
-import { Layers, ArrowLeft, Shield, Globe } from "lucide-react";
+import { Layers, ArrowLeft, Globe } from "lucide-react";
 
 export default function PlatformLayout({
   children,
@@ -36,6 +37,8 @@ export default function PlatformLayout({
                 <span>Public Site</span>
               </Button>
             </Link>
+
+            <SessionGuardBar expectedPanel="platform" />
           </div>
         </div>
       </header>

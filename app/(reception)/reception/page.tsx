@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useLive } from "@/lib/hooks/useLive";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
+import { SessionGuardBar } from "@/components/premium/SessionGuardBar";
 import { StatusPill } from "@/components/premium/StatusPill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +19,7 @@ import {
   Tv,
   ShieldAlert,
   User,
+  FileText,
 } from "lucide-react";
 
 export default function ReceptionBoardPage() {
@@ -72,16 +74,17 @@ export default function ReceptionBoardPage() {
   // Payment Confirmation Modal
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [activePaymentInvoice, setActivePaymentInvoice] = useState<any>(null);
-  const [paymentMethod, setPaymentMethod] = useState<"cash" | "upi">("upi");
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "upi" | "card" | "wallet">("upi");
   const [paymentReason, setPaymentReason] = useState("");
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
 
-  // View Bill Modal
-  const [billModalOpen, setBillModalOpen] = useState(false);
-  const [activeBillTable, setActiveBillTable] = useState<any>(null);
+  // Confirm Stop loading state (prevents duplicate invoice clicks)
+  const [confirmingSessionId, setConfirmingSessionId] = useState<string | null>(null);
 
   // Confirm Stop Action
   const handleConfirmStop = async (sessionId: string, tableName: string) => {
+    if (!sessionId || confirmingSessionId === sessionId) return;
+    setConfirmingSessionId(sessionId);
     try {
       const res = await fetch("/api/reception/confirm-stop", {
         method: "POST",
@@ -95,6 +98,8 @@ export default function ReceptionBoardPage() {
       mutate();
     } catch (err: any) {
       toast.error(err.message || "Failed to confirm stop");
+    } finally {
+      setConfirmingSessionId(null);
     }
   };
 
@@ -253,6 +258,8 @@ export default function ReceptionBoardPage() {
               <span>Owner Portal &rarr;</span>
             </Button>
           </Link>
+
+          <SessionGuardBar expectedPanel="reception" />
         </div>
       </header>
 
@@ -387,10 +394,14 @@ export default function ReceptionBoardPage() {
 
                     <div>
                       <span className="text-[10px] uppercase tracking-wider text-slate-500 block">
-                        Bill Amount
+                        {isAwaitingPay ? "Final Bill (Incl. GST)" : "Running Charge"}
                       </span>
                       <span className="text-xl font-extrabold text-amber-400 font-mono mt-0.5 block">
-                        {formatPaise(table.runningAmountPaise)}
+                        {formatPaise(
+                          isAwaitingPay && table.invoice
+                            ? table.invoice.totalPaise
+                            : table.runningAmountPaise
+                        )}
                       </span>
                     </div>
                   </div>
@@ -416,24 +427,32 @@ export default function ReceptionBoardPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={confirmingSessionId === table.currentSessionId}
                       onClick={() =>
                         handleConfirmStop(table.currentSessionId, table.name)
                       }
                       className="w-full text-xs font-bold text-amber-300 hover:text-amber-200 border-amber-500/30 hover:bg-amber-500/10"
                     >
-                      <span>Stop & Bill Table</span>
+                      <span>
+                        {confirmingSessionId === table.currentSessionId ? "Billing..." : "Stop & Bill Table"}
+                      </span>
                     </Button>
                   )}
 
                   {isStopping && (
                     <Button
                       size="sm"
+                      disabled={confirmingSessionId === table.currentSessionId}
                       onClick={() =>
                         handleConfirmStop(table.currentSessionId, table.name)
                       }
                       className="w-full text-xs font-extrabold bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/25 animate-pulse"
                     >
-                      <span>Confirm Stop & Generate QR</span>
+                      <span>
+                        {confirmingSessionId === table.currentSessionId
+                          ? "Generating QR..."
+                          : "Confirm Stop & Generate QR"}
+                      </span>
                     </Button>
                   )}
 
@@ -463,6 +482,19 @@ export default function ReceptionBoardPage() {
                       >
                         <span>Paid Cash</span>
                       </Button>
+
+                      {table.invoice?.id && (
+                        <a
+                          href={`/api/invoices/${table.invoice.id}/pdf`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open GST Invoice PDF"
+                        >
+                          <Button size="sm" variant="outline" className="px-2.5 text-xs">
+                            <FileText className="w-3.5 h-3.5 text-violet-400" />
+                          </Button>
+                        </a>
+                      )}
                     </div>
                   )}
                 </div>
@@ -489,13 +521,19 @@ export default function ReceptionBoardPage() {
                 className="w-full h-11 rounded-xl bg-white/[0.05] border border-white/10 px-3 text-sm text-white focus:outline-none"
                 required
               >
-                {tables
-                  .filter((t) => t.status === "available" || t.id === selectedResourceId)
-                  .map((t) => (
-                    <option key={t.id} value={t.id} className="bg-[#0E0E18]">
-                      {t.name} ({formatPaise(t.hourlyRatePaise)}/hr)
-                    </option>
-                  ))}
+                {tables.filter((t) => t.status === "available").length === 0 ? (
+                  <option value="" disabled className="bg-[#0E0E18]">
+                    No vacant tables available right now
+                  </option>
+                ) : (
+                  tables
+                    .filter((t) => t.status === "available" || t.id === selectedResourceId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id} className="bg-[#0E0E18]">
+                        {t.name} ({formatPaise(t.hourlyRatePaise)}/hr)
+                      </option>
+                    ))
+                )}
               </select>
             </div>
 
@@ -552,7 +590,7 @@ export default function ReceptionBoardPage() {
           <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle>
-                Record {paymentMethod === "upi" ? "UPI Online" : "Cash"} Payment
+                Record {paymentMethod.toUpperCase()} Payment
               </DialogTitle>
             </DialogHeader>
 
@@ -563,7 +601,7 @@ export default function ReceptionBoardPage() {
                   {formatPaise(activePaymentInvoice.totalPaise)}
                 </div>
                 <span className="text-[11px] text-slate-500 block font-mono">
-                  Invoice #{activePaymentInvoice.invoiceNo} (Includes 18% GST)
+                  Invoice #{activePaymentInvoice.invoiceNo} (Includes {activePaymentInvoice.gstRate || 18}% GST)
                 </span>
               </div>
 
@@ -571,14 +609,14 @@ export default function ReceptionBoardPage() {
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Payment Method
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <Button
                     type="button"
                     variant={paymentMethod === "upi" ? "default" : "outline"}
                     onClick={() => setPaymentMethod("upi")}
                     className="text-xs font-bold"
                   >
-                    UPI Payment
+                    UPI QR
                   </Button>
                   <Button
                     type="button"
@@ -586,19 +624,36 @@ export default function ReceptionBoardPage() {
                     onClick={() => setPaymentMethod("cash")}
                     className="text-xs font-bold"
                   >
-                    Cash Register
+                    Cash
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={paymentMethod === "card" ? "default" : "outline"}
+                    onClick={() => setPaymentMethod("card")}
+                    className="text-xs font-bold"
+                  >
+                    Card
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={paymentMethod === "wallet" ? "default" : "outline"}
+                    onClick={() => setPaymentMethod("wallet")}
+                    className="text-xs font-bold"
+                  >
+                    Wallet
                   </Button>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Cashier Audit Reason / Note
+                  Cashier Audit Reason / Note {paymentMethod === "cash" && <span className="text-amber-400">*</span>}
                 </label>
                 <Input
                   value={paymentReason}
                   onChange={(e) => setPaymentReason(e.target.value)}
-                  placeholder="e.g. Received ₹200 note / Verified on GPay"
+                  placeholder="e.g. Received ₹500 cash / Verified GPay Ref"
+                  required={paymentMethod === "cash"}
                 />
               </div>
 

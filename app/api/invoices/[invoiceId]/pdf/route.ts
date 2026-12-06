@@ -136,7 +136,7 @@ export async function GET(
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="Invoice_${invoiceData.invoiceNo}.pdf"`,
-        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+        "Cache-Control": "no-store, max-age=0",
       },
     });
   } catch (error: any) {

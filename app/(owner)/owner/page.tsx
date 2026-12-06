@@ -9,21 +9,23 @@ import {
   Clock,
   ShieldCheck,
   AlertTriangle,
-  Users,
   CreditCard,
   Banknote,
   Tv,
-  ArrowUpRight,
   RefreshCw,
   Flame,
-  CheckCircle2,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   AreaChart,
   Area,
-  BarChart,
-  Bar,
   PieChart,
   Pie,
   Cell,
@@ -51,16 +53,16 @@ export default function OwnerDashboardPage() {
   }
 
   const analytics = data || {
-    revenueTodayPaise: 1845000,
-    revenueWeekPaise: 12480000,
-    revenueMonthPaise: 48500000,
-    cashRevenuePaise: 420000,
-    upiRevenuePaise: 1425000,
-    occupancyRate: 75,
-    runningTables: 6,
-    totalTables: 8,
-    totalHoursToday: "42.5",
-    activeMembersCount: 24,
+    revenueTodayPaise: 0,
+    revenueWeekPaise: 0,
+    revenueMonthPaise: 0,
+    cashRevenuePaise: 0,
+    upiRevenuePaise: 0,
+    occupancyRate: 0,
+    runningTables: 0,
+    totalTables: 0,
+    totalHoursToday: "0.0",
+    activeMembersCount: 0,
     unresolvedAlertsCount: 0,
     revenueHistory: [],
     hourlyOccupancy: [],
@@ -68,10 +70,10 @@ export default function OwnerDashboardPage() {
     floorMap: [],
   };
 
-  const cashPercent = Math.round(
-    (analytics.cashRevenuePaise / (analytics.revenueTodayPaise || 1)) * 100
-  );
-  const upiPercent = 100 - cashPercent;
+  const cashPercent = analytics.revenueTodayPaise
+    ? Math.round((analytics.cashRevenuePaise / analytics.revenueTodayPaise) * 100)
+    : 0;
+  const upiPercent = analytics.revenueTodayPaise ? 100 - cashPercent : 0;
 
   return (
     <div className="space-y-8 pb-16">
@@ -127,8 +129,9 @@ export default function OwnerDashboardPage() {
         <div className="p-5 rounded-2xl bg-[#0E0E18] border border-white/[0.08] relative overflow-hidden group hover:border-violet-500/30 transition-all">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
             <span className="font-medium">Today&apos;s Revenue</span>
-            <span className="text-emerald-400 font-semibold flex items-center gap-0.5">
-              <ArrowUpRight className="w-3.5 h-3.5" /> +14.2%
+            <span className="text-emerald-400 font-semibold flex items-center gap-1 text-[11px]">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live DB
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black font-mono text-white tracking-tight">
@@ -347,7 +350,6 @@ export default function OwnerDashboardPage() {
           {analytics.floorMap.map((table: any) => {
             const isRunning = table.status === "running";
             const isStopping = table.status === "stopping" || table.status === "awaiting_payment";
-            const isAvailable = table.status === "available";
 
             return (
               <div
@@ -416,6 +418,84 @@ export default function OwnerDashboardPage() {
           })}
         </div>
       </div>
+
+      {/* Interactive Table Telemetry Modal */}
+      {selectedTable && (
+        <Dialog open={!!selectedTable} onOpenChange={() => setSelectedTable(null)}>
+          <DialogContent className="bg-[#0E0E18] border border-white/10 text-white max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center justify-between">
+                <span>{selectedTable.name}</span>
+                <span className="text-[11px] font-mono uppercase px-2 py-0.5 rounded-full bg-white/10 text-cyan-300">
+                  {selectedTable.status}
+                </span>
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-4 text-xs py-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-slate-400">Category</span>
+                  <div className="font-bold uppercase text-white mt-0.5">{selectedTable.typeCode}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-slate-400">Hourly Rate</span>
+                  <div className="font-bold font-mono text-amber-400 mt-0.5">
+                    {formatPaise(selectedTable.hourlyRatePaise)}/hr
+                  </div>
+                </div>
+              </div>
+
+              {selectedTable.currentSession ? (
+                <div className="p-4 rounded-xl bg-cyan-950/20 border border-cyan-500/30 space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Customer</span>
+                    <span className="font-bold text-white">
+                      {selectedTable.currentSession.customerName} (+91 {selectedTable.currentSession.customerPhone})
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Elapsed Play Time</span>
+                    <span className="font-mono font-bold text-cyan-300">
+                      {selectedTable.currentSession.elapsedMinutes} mins
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Estimated Charge</span>
+                    <span className="font-mono font-bold text-emerald-400">
+                      {formatPaise(selectedTable.currentSession.amountPaise)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Start Mode</span>
+                    <span className="font-mono text-amber-300 uppercase">
+                      {selectedTable.currentSession.startedBy}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-slate-400 text-center">
+                  Station is currently vacant and ready for walk-in or kiosk OTP start.
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <Link href={`/kiosk/${selectedTable.deviceToken}`} target="_blank" className="flex-1">
+                  <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Kiosk View</span>
+                  </Button>
+                </Link>
+                <Link href="/reception" className="flex-1">
+                  <Button size="sm" className="w-full text-xs font-bold">
+                    Manage in Live Desk
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

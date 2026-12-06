@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   db,
   alerts,
@@ -122,7 +122,8 @@ export interface ScopedInvoiceDTO {
 
 /**
  * Central Scoped Data-Access Layer (PostgreSQL + Drizzle ORM).
- * Guarantees that EVERY query strictly enforces tenant_id scoping.
+ * Guarantees that EVERY query strictly enforces tenant_id scoping
+ * and atomic state claims prevent concurrent double-starts, double-bills, and double-payments.
  */
 export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
   return {
@@ -213,7 +214,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         .from(resources)
         .leftJoin(resourceTypes, eq(resources.typeId, resourceTypes.id))
         .leftJoin(devices, eq(resources.id, devices.resourceId))
-        .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId)))
+        .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resourceId), eq(resources.active, true)))
         .limit(1);
 
       if (rows.length === 0) return null;
@@ -263,7 +264,10 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
     // --------------------------------------------------------
     // 3. Pricing Plan Lookup
     // --------------------------------------------------------
-    async getPlanConfigForResource(resource: ScopedResourceDTO, planId?: string | null): Promise<PricingPlanConfig & { id?: string; name: string }> {
+    async getPlanConfigForResource(
+      resource: ScopedResourceDTO,
+      planId?: string | null
+    ): Promise<PricingPlanConfig & { id?: string; name: string }> {
       if (planId) {
         const [planRow] = await db
           .select()
@@ -275,7 +279,10 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
             id: planRow.id,
             name: planRow.name,
             type: planRow.type as PricingPlanConfig["type"],
-            ratePaise: planRow.ratePaise,
+            ratePaise:
+              planRow.type === "hourly"
+                ? resource.hourlyRatePaise || planRow.ratePaise
+                : planRow.ratePaise,
             minChargePaise: planRow.minChargePaise,
             billingIncrementMin: planRow.billingIncrementMin,
             rounding: planRow.rounding as PricingPlanConfig["rounding"],
@@ -331,7 +338,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         conditions.push(eq(sessions.status, options.status));
       }
 
-      const query = db
+      const rows = await db
         .select({
           id: sessions.id,
           tenantId: sessions.tenantId,
@@ -362,7 +369,6 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         .orderBy(desc(sessions.createdAt))
         .limit(options?.limit || 200);
 
-      const rows = await query;
       return rows.map((r) => ({
         id: r.id,
         tenantId: r.tenantId,
@@ -372,7 +378,9 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         customerPhone: r.customerPhone || "",
         customerName: r.customerName || "Guest Gamer",
         planId: r.planId,
-        planName: r.planName || (r.notes?.includes("VIP Membership") ? "VIP Membership" : "Standard Hourly"),
+        planName:
+          r.planName ||
+          (r.notes?.includes("VIP Membership") ? "VIP Membership" : "Standard Hourly"),
         status: r.status as ScopedSessionDTO["status"],
         startedAt: r.startedAt.toISOString(),
         endedAt: r.endedAt ? r.endedAt.toISOString() : null,
@@ -430,7 +438,9 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         customerPhone: r.customerPhone || "",
         customerName: r.customerName || "Guest Gamer",
         planId: r.planId,
-        planName: r.planName || (r.notes?.includes("VIP Membership") ? "VIP Membership" : "Standard Hourly"),
+        planName:
+          r.planName ||
+          (r.notes?.includes("VIP Membership") ? "VIP Membership" : "Standard Hourly"),
         status: r.status as ScopedSessionDTO["status"],
         startedAt: r.startedAt.toISOString(),
         endedAt: r.endedAt ? r.endedAt.toISOString() : null,
@@ -464,7 +474,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       return this.getSessionById(rows[0].id);
     },
 
-    // Start Session (Customer Kiosk or Reception Walk-in)
+    // Start Session (Customer Kiosk or Reception Walk-in) with Atomic Claim
     async startSession(params: {
       resourceId: string;
       customerPhone: string;
@@ -479,170 +489,199 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       const resource = await this.getResourceById(params.resourceId);
       if (!resource) throw new Error("Resource not found");
       if (resource.status !== "available") {
-        throw new Error(`Resource is currently ${resource.status}`);
-      }
-
-      // Upsert Customer
-      const normalizedPhone = params.customerPhone.replace(/\D/g, "").slice(-10);
-      let [customer] = await db
-        .select()
-        .from(customers)
-        .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone)))
-        .limit(1);
-
-      if (!customer) {
-        const custId = `cust-${crypto.randomUUID()}`;
-        const [inserted] = await db
-          .insert(customers)
-          .values({
-            id: custId,
-            tenantId,
-            phone: normalizedPhone,
-            name: params.customerName || `Gamer ${normalizedPhone.slice(-4)}`,
-            totalSpentPaise: 0,
-            visits: 1,
-          })
-          .returning();
-        customer = inserted;
-
-        await db
-          .insert(wallets)
-          .values({
-            tenantId,
-            customerId: custId,
-            balancePaise: 0,
-          })
-          .onConflictDoNothing();
-      } else {
-        const nextName =
-          params.customerName && params.customerName !== customer.name
-            ? params.customerName
-            : customer.name;
-        const [updated] = await db
-          .update(customers)
-          .set({
-            visits: sql`${customers.visits} + 1`,
-            name: nextName,
-            updatedAt: new Date(),
-          })
-          .where(eq(customers.id, customer.id))
-          .returning();
-        customer = updated;
-      }
-
-      // Resolve Pricing Plan
-      let resolvedPlanId = params.planId || null;
-      if (!resolvedPlanId) {
-        if (params.planName?.toLowerCase().includes("membership")) {
-          const [activeMem] = await db
-            .select()
-            .from(memberships)
-            .where(
-              and(
-                eq(memberships.tenantId, tenantId),
-                eq(memberships.customerId, customer.id),
-                eq(memberships.status, "active")
-              )
-            )
-            .limit(1);
-          if (activeMem) {
-            resolvedPlanId = activeMem.planId;
-          }
-        }
-        if (!resolvedPlanId) {
-          const [hourlyPlan] = await db
-            .select()
-            .from(pricingPlans)
-            .where(
-              and(
-                eq(pricingPlans.tenantId, tenantId),
-                eq(pricingPlans.resourceTypeId, resource.typeId),
-                eq(pricingPlans.type, "hourly"),
-                eq(pricingPlans.active, true)
-              )
-            )
-            .limit(1);
-          resolvedPlanId = hourlyPlan?.id || null;
-        }
+        throw new Error(`Table is currently '${resource.status}' and cannot start a new session`);
       }
 
       const now = new Date();
-      const sessionId = `sess-${crypto.randomUUID()}`;
-      const sessionNotes = [params.planName, params.notes].filter(Boolean).join(" • ") || null;
+      const sessionId = crypto.randomUUID();
 
-      await db.insert(sessions).values({
-        id: sessionId,
-        tenantId,
-        outletId: resource.outletId,
-        resourceId: resource.id,
-        customerId: customer.id,
-        planId: resolvedPlanId,
-        status: "active",
-        startedAt: now,
-        endedAt: null,
-        pausedTotalSec: 0,
-        startedBy: params.startedBy,
-        staffUserId: params.staffUserId || null,
-        amountPaise: 0,
-        notes: sessionNotes,
-        createdAt: now,
-      });
-
-      await db
+      // Atomic conditional claim prevents concurrent double-start race conditions
+      const [claimedResource] = await db
         .update(resources)
         .set({
           status: "running",
           currentSessionId: sessionId,
           updatedAt: now,
         })
-        .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resource.id)));
+        .where(
+          and(
+            eq(resources.tenantId, tenantId),
+            eq(resources.id, resource.id),
+            eq(resources.status, "available")
+          )
+        )
+        .returning();
 
-      await db.insert(sessionEvents).values({
-        tenantId,
-        sessionId,
-        eventType: "start",
-        actorRole: params.startedBy === "staff" ? "receptionist" : "customer",
-        actorId: params.staffUserId || customer.id,
-        actorName: params.startedBy === "staff" ? (params.staffName || "Staff Member") : customer.name,
-        reason:
-          params.startedBy === "staff"
-            ? `Manual start: ${params.notes || "Walk-in"}`
-            : "Customer Kiosk start via OTP",
-        createdAt: now,
-      });
+      if (!claimedResource) {
+        throw new Error("Table is no longer available (already started by another user)");
+      }
 
-      await db.insert(auditLog).values({
-        tenantId,
-        actorId: params.staffUserId || customer.id,
-        actorName: params.startedBy === "staff" ? (params.staffName || "Staff Member") : customer.name,
-        actorRole: params.startedBy === "staff" ? "receptionist" : "customer",
-        action: "start_session",
-        entity: "session",
-        entityId: sessionId,
-        reason:
-          params.startedBy === "staff"
-            ? `Manual start: ${params.notes || "Walk-in"}`
-            : "Customer Kiosk start via OTP",
-        createdAt: now,
-      });
+      try {
+        // Upsert Customer
+        const normalizedPhone = params.customerPhone.replace(/\D/g, "").slice(-10);
+        if (normalizedPhone.length < 10) {
+          throw new Error("Customer mobile number must contain at least 10 digits");
+        }
 
-      if (params.startedBy === "staff") {
-        await db.insert(alerts).values({
+        let [customer] = await db
+          .select()
+          .from(customers)
+          .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone)))
+          .limit(1);
+
+        if (!customer) {
+          const custId = crypto.randomUUID();
+          const [inserted] = await db
+            .insert(customers)
+            .values({
+              id: custId,
+              tenantId,
+              phone: normalizedPhone,
+              name: params.customerName || `Gamer ${normalizedPhone.slice(-4)}`,
+              totalSpentPaise: 0,
+              visits: 1,
+            })
+            .returning();
+          customer = inserted;
+
+          await db
+            .insert(wallets)
+            .values({
+              tenantId,
+              customerId: custId,
+              balancePaise: 0,
+            })
+            .onConflictDoNothing();
+        } else {
+          const nextName =
+            params.customerName && params.customerName !== customer.name
+              ? params.customerName
+              : customer.name;
+          const [updated] = await db
+            .update(customers)
+            .set({
+              visits: sql`${customers.visits} + 1`,
+              name: nextName,
+              updatedAt: now,
+            })
+            .where(eq(customers.id, customer.id))
+            .returning();
+          customer = updated;
+        }
+
+        // Resolve Pricing Plan
+        let resolvedPlanId = params.planId || null;
+        if (!resolvedPlanId) {
+          if (params.planName?.toLowerCase().includes("membership")) {
+            const [activeMem] = await db
+              .select()
+              .from(memberships)
+              .where(
+                and(
+                  eq(memberships.tenantId, tenantId),
+                  eq(memberships.customerId, customer.id),
+                  eq(memberships.status, "active")
+                )
+              )
+              .limit(1);
+            if (activeMem) {
+              resolvedPlanId = activeMem.planId;
+            }
+          }
+          if (!resolvedPlanId) {
+            const [hourlyPlan] = await db
+              .select()
+              .from(pricingPlans)
+              .where(
+                and(
+                  eq(pricingPlans.tenantId, tenantId),
+                  eq(pricingPlans.resourceTypeId, resource.typeId),
+                  eq(pricingPlans.type, "hourly"),
+                  eq(pricingPlans.active, true)
+                )
+              )
+              .limit(1);
+            resolvedPlanId = hourlyPlan?.id || null;
+          }
+        }
+
+        const sessionNotes = [params.planName, params.notes].filter(Boolean).join(" • ") || null;
+
+        await db.insert(sessions).values({
+          id: sessionId,
           tenantId,
           outletId: resource.outletId,
           resourceId: resource.id,
-          sessionId,
-          type: "manual_start_spike",
-          severity: "info",
-          message: `Manual staff start on ${resource.name} for ${customer.phone} (${params.notes || "Walk-in"})`,
-          resolved: false,
+          customerId: customer.id,
+          planId: resolvedPlanId,
+          status: "active",
+          startedAt: now,
+          endedAt: null,
+          pausedTotalSec: 0,
+          startedBy: params.startedBy,
+          staffUserId: params.staffUserId || null,
+          amountPaise: 0,
+          notes: sessionNotes,
           createdAt: now,
         });
-      }
 
-      const created = await this.getSessionById(sessionId);
-      if (!created) throw new Error("Failed to read created session");
-      return created;
+        await db.insert(sessionEvents).values({
+          tenantId,
+          sessionId,
+          eventType: "start",
+          actorRole: params.startedBy === "staff" ? "receptionist" : "customer",
+          actorId: params.staffUserId || customer.id,
+          actorName:
+            params.startedBy === "staff" ? params.staffName || "Staff Member" : customer.name,
+          reason:
+            params.startedBy === "staff"
+              ? `Manual start: ${params.notes || "Walk-in"}`
+              : "Customer Kiosk start via OTP",
+          createdAt: now,
+        });
+
+        await db.insert(auditLog).values({
+          tenantId,
+          actorId: params.staffUserId || customer.id,
+          actorName:
+            params.startedBy === "staff" ? params.staffName || "Staff Member" : customer.name,
+          actorRole: params.startedBy === "staff" ? "receptionist" : "customer",
+          action: "start_session",
+          entity: "session",
+          entityId: sessionId,
+          reason:
+            params.startedBy === "staff"
+              ? `Manual start: ${params.notes || "Walk-in"}`
+              : "Customer Kiosk start via OTP",
+          createdAt: now,
+        });
+
+        if (params.startedBy === "staff") {
+          await db.insert(alerts).values({
+            tenantId,
+            outletId: resource.outletId,
+            resourceId: resource.id,
+            sessionId,
+            type: "manual_start_spike",
+            severity: "info",
+            message: `Manual staff start on ${resource.name} for ${customer.phone} (${params.notes || "Walk-in"})`,
+            resolved: false,
+            createdAt: now,
+          });
+        }
+
+        const created = await this.getSessionById(sessionId);
+        if (!created) throw new Error("Failed to read created session");
+        return created;
+      } catch (err) {
+        // Rollback resource lock if customer/session insertion failed
+        await db
+          .update(resources)
+          .set({ status: "available", currentSessionId: null, updatedAt: new Date() })
+          .where(and(eq(resources.tenantId, tenantId), eq(resources.id, resource.id)))
+          .catch(() => {});
+        throw err;
+      }
     },
 
     // Toggle Pause / Resume
@@ -677,7 +716,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         throw new Error(`Cannot pause/resume session in status '${session.status}'`);
       }
 
-      await db
+      const [updatedRow] = await db
         .update(sessions)
         .set({
           status: nextStatus,
@@ -685,7 +724,18 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           lastPausedAt,
           updatedAt: now,
         })
-        .where(and(eq(sessions.tenantId, tenantId), eq(sessions.id, sessionId)));
+        .where(
+          and(
+            eq(sessions.tenantId, tenantId),
+            eq(sessions.id, sessionId),
+            eq(sessions.status, session.status)
+          )
+        )
+        .returning();
+
+      if (!updatedRow) {
+        throw new Error("Session state changed concurrently, please refresh");
+      }
 
       await db.insert(sessionEvents).values({
         tenantId,
@@ -731,7 +781,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         );
       }
 
-      await db
+      const [claimed] = await db
         .update(sessions)
         .set({
           status: "stopping",
@@ -740,7 +790,18 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           stopRequestedAt: now,
           updatedAt: now,
         })
-        .where(and(eq(sessions.tenantId, tenantId), eq(sessions.id, sessionId)));
+        .where(
+          and(
+            eq(sessions.tenantId, tenantId),
+            eq(sessions.id, sessionId),
+            inArray(sessions.status, ["active", "paused"])
+          )
+        )
+        .returning();
+
+      if (!claimed) {
+        throw new Error("Stop request already submitted or session already ended");
+      }
 
       await db
         .update(resources)
@@ -778,7 +839,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       return updated;
     },
 
-    // Reception confirms stop and generates authoritative GST invoice
+    // Reception confirms stop and generates authoritative GST invoice (Atomic & Race-Safe)
     async confirmStopSession(
       sessionId: string,
       actor: { id: string; name: string; role: string }
@@ -793,7 +854,6 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       let pausedTotalSec = session.pausedTotalSec;
 
       if (session.status === "active" || session.status === "paused") {
-        // Reception triggered stop directly from running table
         validateSessionTransition(session.status as SessionState, "stopping");
         if (session.status === "paused" && session.lastPausedAt) {
           pausedTotalSec += Math.max(
@@ -801,24 +861,17 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
             Math.floor((now.getTime() - new Date(session.lastPausedAt).getTime()) / 1000)
           );
         }
-        await db.insert(sessionEvents).values({
-          tenantId,
-          sessionId,
-          eventType: "stop_requested",
-          actorRole: actor.role,
-          actorId: actor.id,
-          actorName: actor.name,
-          reason: "Reception triggered direct stop & bill",
-          createdAt: now,
-        });
       } else {
         validateSessionTransition(session.status as SessionState, "billed");
       }
 
-      // Check if customer opted for VIP Membership deduction
+      // Check if customer opted for VIP Membership deduction (read-only prep before claiming lock)
       let membershipMinutesAvailable = 0;
       let activeMembership: typeof memberships.$inferSelect | null = null;
-      if (session.notes?.toLowerCase().includes("membership") || session.planName?.toLowerCase().includes("membership")) {
+      if (
+        session.notes?.toLowerCase().includes("membership") ||
+        session.planName?.toLowerCase().includes("membership")
+      ) {
         const [mem] = await db
           .select()
           .from(memberships)
@@ -830,7 +883,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
             )
           )
           .limit(1);
-        if (mem) {
+        if (mem && mem.endsAt.getTime() > now.getTime()) {
           activeMembership = mem;
           membershipMinutesAvailable = Math.max(0, mem.includedMinutes - mem.usedMinutes);
         }
@@ -846,16 +899,6 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         membershipMinutesAvailable,
       });
 
-      // Deduct used minutes from active membership if applied
-      if (activeMembership && charge.membershipDeductedMinutes > 0) {
-        await db
-          .update(memberships)
-          .set({
-            usedMinutes: activeMembership.usedMinutes + charge.membershipDeductedMinutes,
-          })
-          .where(eq(memberships.id, activeMembership.id));
-      }
-
       const tenant = await this.getTenant();
       const gstRate = tenant?.gstRate ?? 18;
       const prefix = tenant?.invoicePrefix || "PS07";
@@ -868,10 +911,8 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         .from(invoices)
         .where(eq(invoices.tenantId, tenantId));
 
-      const invoiceId = `inv-${crypto.randomUUID()}`;
-      const invoiceNo = `${prefix}-${now.getFullYear()}-${String((count || 0) + 1001).padStart(4, "0")}`;
-
-      await db
+      // Atomic conditional claim on session so concurrent double-clicks cannot create 2 invoices
+      const [claimedSession] = await db
         .update(sessions)
         .set({
           status: "billed",
@@ -882,88 +923,155 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           amountPaise: subtotalPaise,
           updatedAt: now,
         })
-        .where(and(eq(sessions.tenantId, tenantId), eq(sessions.id, session.id)));
+        .where(
+          and(
+            eq(sessions.tenantId, tenantId),
+            eq(sessions.id, session.id),
+            inArray(sessions.status, ["active", "paused", "stopping"])
+          )
+        )
+        .returning();
 
-      await db.insert(invoices).values({
-        id: invoiceId,
-        tenantId,
-        outletId: session.outletId,
-        sessionId: session.id,
-        customerId: session.customerId,
-        invoiceNo,
-        subtotalPaise,
-        gstRate,
-        gstPaise,
-        discountPaise: 0,
-        totalPaise,
-        status: totalPaise === 0 ? "paid" : "issued",
-        pdfUrl: `/api/invoices/${invoiceId}/pdf`,
-        issuedAt: now,
-        paidAt: totalPaise === 0 ? now : null,
-        createdAt: now,
-      });
+      if (!claimedSession) {
+        throw new Error("Session stop was already confirmed or billed");
+      }
 
-      // If 100% covered by membership (totalPaise === 0), mark paid & free table immediately
-      if (totalPaise === 0) {
-        await db.insert(payments).values({
+      try {
+        if (session.status === "active" || session.status === "paused") {
+          await db.insert(sessionEvents).values({
+            tenantId,
+            sessionId: session.id,
+            eventType: "stop_requested",
+            actorRole: actor.role,
+            actorId: actor.id,
+            actorName: actor.name,
+            reason: "Reception triggered direct stop & bill",
+            createdAt: now,
+          });
+        }
+
+        // Generate collision-safe sequential invoice number
+        const invoiceId = crypto.randomUUID();
+        let invoiceNo = "";
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const seq = (count || 0) + 1001 + attempt;
+          const candidate =
+            attempt < 3
+              ? `${prefix}-${now.getFullYear()}-${String(seq).padStart(4, "0")}`
+              : `${prefix}-${now.getFullYear()}-${String(seq).padStart(4, "0")}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+
+          try {
+            await db.insert(invoices).values({
+              id: invoiceId,
+              tenantId,
+              outletId: session.outletId,
+              sessionId: session.id,
+              customerId: session.customerId,
+              invoiceNo: candidate,
+              subtotalPaise,
+              gstRate,
+              gstPaise,
+              discountPaise: 0,
+              totalPaise,
+              status: totalPaise === 0 ? "paid" : "issued",
+              pdfUrl: `/api/invoices/${invoiceId}/pdf`,
+              issuedAt: now,
+              paidAt: totalPaise === 0 ? now : null,
+              createdAt: now,
+            });
+            invoiceNo = candidate;
+            break;
+          } catch (err: any) {
+            if (attempt === 4) throw err;
+          }
+        }
+
+        // Atomic increment of membership minutes used (only after invoice created!)
+        if (activeMembership && charge.membershipDeductedMinutes > 0) {
+          await db
+            .update(memberships)
+            .set({
+              usedMinutes: sql`${memberships.usedMinutes} + ${charge.membershipDeductedMinutes}`,
+            })
+            .where(eq(memberships.id, activeMembership.id));
+        }
+
+        // If 100% covered by VIP membership (totalPaise === 0), mark paid & free table immediately
+        if (totalPaise === 0) {
+          await db.insert(payments).values({
+            tenantId,
+            invoiceId,
+            method: "membership",
+            amountPaise: 0,
+            status: "completed",
+            providerRef: `MEM-${activeMembership?.id?.slice(-6) || "PASS"}`,
+            receivedBy: actor.name,
+            notes: `Covered via VIP Pass (${charge.membershipDeductedMinutes} mins deducted)`,
+            createdAt: now,
+          });
+          await db
+            .update(sessions)
+            .set({ status: "paid", updatedAt: now })
+            .where(eq(sessions.id, session.id));
+          await db
+            .update(resources)
+            .set({ status: "available", currentSessionId: null, updatedAt: now })
+            .where(eq(resources.id, resource.id));
+        } else {
+          await db
+            .update(resources)
+            .set({ status: "awaiting_payment", updatedAt: now })
+            .where(eq(resources.id, resource.id));
+        }
+
+        await db.insert(sessionEvents).values({
           tenantId,
-          invoiceId,
-          method: "membership",
-          amountPaise: 0,
-          status: "completed",
-          providerRef: `MEM-${activeMembership?.id?.slice(-6) || "PASS"}`,
-          receivedBy: actor.name,
-          notes: `Covered via VIP Pass (${charge.membershipDeductedMinutes} mins deducted)`,
+          sessionId: session.id,
+          eventType: "stop_confirmed",
+          actorRole: actor.role,
+          actorId: actor.id,
+          actorName: actor.name,
+          reason: `Reception confirmed stop (${invoiceNo}). Bill: ${formatPaise(totalPaise)}`,
           createdAt: now,
         });
+
+        await db.insert(auditLog).values({
+          tenantId,
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: "confirm_stop_and_bill",
+          entity: "invoice",
+          entityId: invoiceId,
+          reason: `Reception confirmed stop (${invoiceNo}). Amount: ${formatPaise(totalPaise)}`,
+          createdAt: now,
+        });
+
+        const updatedSession = await this.getSessionById(session.id);
+        const createdInvoice = await this.getInvoiceById(invoiceId);
+        if (!updatedSession || !createdInvoice) {
+          throw new Error("Failed to read updated session or invoice");
+        }
+
+        return { session: updatedSession, invoice: createdInvoice };
+      } catch (err) {
+        // Rollback session state cleanly if invoice issuance fails
         await db
           .update(sessions)
-          .set({ status: "paid", updatedAt: now })
-          .where(eq(sessions.id, session.id));
-        await db
-          .update(resources)
-          .set({ status: "available", currentSessionId: null, updatedAt: now })
-          .where(eq(resources.id, resource.id));
-      } else {
-        await db
-          .update(resources)
-          .set({ status: "awaiting_payment", updatedAt: now })
-          .where(eq(resources.id, resource.id));
+          .set({
+            status: session.status,
+            endedAt: null,
+            stopConfirmedAt: null,
+            amountPaise: 0,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(sessions.tenantId, tenantId), eq(sessions.id, session.id)))
+          .catch(() => {});
+        throw err;
       }
-
-      await db.insert(sessionEvents).values({
-        tenantId,
-        sessionId: session.id,
-        eventType: "stop_confirmed",
-        actorRole: actor.role,
-        actorId: actor.id,
-        actorName: actor.name,
-        reason: `Reception confirmed stop. Bill: ${formatPaise(totalPaise)}`,
-        createdAt: now,
-      });
-
-      await db.insert(auditLog).values({
-        tenantId,
-        actorId: actor.id,
-        actorName: actor.name,
-        actorRole: actor.role,
-        action: "confirm_stop_and_bill",
-        entity: "invoice",
-        entityId: invoiceId,
-        reason: `Reception confirmed stop. Amount: ${formatPaise(totalPaise)}`,
-        createdAt: now,
-      });
-
-      const updatedSession = await this.getSessionById(session.id);
-      const createdInvoice = await this.getInvoiceById(invoiceId);
-      if (!updatedSession || !createdInvoice) {
-        throw new Error("Failed to read updated session or invoice");
-      }
-
-      return { session: updatedSession, invoice: createdInvoice };
     },
 
-    // Mark payment received (Reception Manual or Webhook Auto-reconciliation)
+    // Mark payment received atomically (Reception Manual or Webhook Auto-reconciliation)
     async markPaymentReceived(params: {
       invoiceId: string;
       method: "upi" | "cash" | "card" | "membership" | "wallet";
@@ -978,27 +1086,59 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       if (invoice.status === "paid") {
         throw new Error("Invoice is already paid");
       }
+      if (invoice.status === "void") {
+        throw new Error("Cannot collect payment for a voided invoice");
+      }
 
       const now = new Date();
-      const paymentId = `pay-${crypto.randomUUID()}`;
+      const paymentId = crypto.randomUUID();
 
-      // If wallet payment, ensure balance sufficient and deduct
+      // Atomic claim on invoice: only transition from draft/issued -> paid once
+      const [claimedInvoice] = await db
+        .update(invoices)
+        .set({ status: "paid", paidAt: now })
+        .where(
+          and(
+            eq(invoices.tenantId, tenantId),
+            eq(invoices.id, invoice.id),
+            inArray(invoices.status, ["draft", "issued"])
+          )
+        )
+        .returning();
+
+      if (!claimedInvoice) {
+        throw new Error("Invoice is already paid or void");
+      }
+
+      // If wallet payment, perform atomic balance check & deduction
       if (params.method === "wallet") {
-        const [wallet] = await db
-          .select()
-          .from(wallets)
-          .where(and(eq(wallets.tenantId, tenantId), eq(wallets.customerId, invoice.customerId)))
-          .limit(1);
-        if (!wallet || wallet.balancePaise < invoice.totalPaise) {
-          throw new Error("Insufficient customer wallet balance");
-        }
-        await db
+        const [debitedWallet] = await db
           .update(wallets)
-          .set({ balancePaise: wallet.balancePaise - invoice.totalPaise, updatedAt: now })
-          .where(eq(wallets.id, wallet.id));
+          .set({
+            balancePaise: sql`${wallets.balancePaise} - ${invoice.totalPaise}`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(wallets.tenantId, tenantId),
+              eq(wallets.customerId, invoice.customerId),
+              gte(wallets.balancePaise, invoice.totalPaise)
+            )
+          )
+          .returning();
+
+        if (!debitedWallet) {
+          // Restore invoice status so cashier can collect via UPI/Cash instead
+          await db
+            .update(invoices)
+            .set({ status: "issued", paidAt: null })
+            .where(eq(invoices.id, invoice.id));
+          throw new Error("Insufficient customer wallet balance for this bill");
+        }
+
         await db.insert(walletTransactions).values({
           tenantId,
-          walletId: wallet.id,
+          walletId: debitedWallet.id,
           amountPaise: invoice.totalPaise,
           type: "debit",
           description: `Paid invoice #${invoice.invoiceNo}`,
@@ -1006,11 +1146,6 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           createdAt: now,
         });
       }
-
-      await db
-        .update(invoices)
-        .set({ status: "paid", paidAt: now })
-        .where(and(eq(invoices.tenantId, tenantId), eq(invoices.id, invoice.id)));
 
       const [paymentRow] = await db
         .insert(payments)
@@ -1052,7 +1187,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         }
       }
 
-      // Increment customer total spend
+      // Increment customer total spend atomically
       await db
         .update(customers)
         .set({
@@ -1065,7 +1200,9 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         tenantId,
         actorId: params.actorId || params.receivedBy,
         actorName: params.receivedBy,
-        actorRole: params.actorRole || (params.receivedBy === "razorpay_webhook" ? "system" : "receptionist"),
+        actorRole:
+          params.actorRole ||
+          (params.receivedBy === "razorpay_webhook" ? "system" : "receptionist"),
         action: "payment_received",
         entity: "payment",
         entityId: paymentId,
@@ -1073,7 +1210,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         createdAt: now,
       });
 
-      // Dispatch WhatsApp invoice notification
+      // Dispatch WhatsApp invoice notification asynchronously
       if (invoice.customerPhone) {
         try {
           const whatsapp = getWhatsAppProvider();

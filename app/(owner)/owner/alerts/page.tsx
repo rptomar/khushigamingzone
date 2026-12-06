@@ -69,10 +69,14 @@ export default function AlertsAntiTheftPage() {
       const json = await res.json();
       if (json.status === "anomaly_flagged") {
         toast.warning("Smart Plug Anomaly Flagged!", {
-          description: "Table 1 detected drawing 165W with NO active session! Alert generated.",
+          description: json.alertCreated
+            ? "Table 1 detected drawing 165W with NO active session! Alert created."
+            : "Unmetered power draw already flagged in the last 10 minutes.",
         });
       } else {
-        toast.info("Sensor report received: Table currently running or normal");
+        toast.info(
+          `Power draw normal (${json.powerWatts}W): Table 1 currently has status '${json.tableStatus}'.`
+        );
       }
       mutate();
     } catch {

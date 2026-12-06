@@ -356,29 +356,76 @@ export default function CashReconciliationPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
-              {(data?.transactions || []).map((t: any) => (
-                <tr key={t.id} className="hover:bg-white/[0.02]">
-                  <td className="py-3 px-4 font-mono font-semibold text-cyan-300">
-                    #{t.invoiceNo}
-                  </td>
-                  <td className="py-3 px-4 text-slate-200 font-medium">
-                    {t.tableName}
-                  </td>
-                  <td className="py-3 px-4 text-slate-300">
-                    {t.receivedBy}
-                  </td>
-                  <td className="py-3 px-4 text-slate-400 text-[11px]">
-                    {new Date(t.createdAt).toLocaleTimeString("en-IN")}
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400">
-                    {formatPaise(t.amountPaise)}
+              {(data?.transactions || []).length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400">
+                    No cash payments recorded today yet. Collect a cash bill at Reception to test.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                (data?.transactions || []).map((t: any) => (
+                  <tr key={t.id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-4 font-mono font-semibold text-cyan-300">
+                      #{t.invoiceNo}
+                    </td>
+                    <td className="py-3 px-4 text-slate-200 font-medium">
+                      {t.tableName}
+                    </td>
+                    <td className="py-3 px-4 text-slate-300">
+                      {t.receivedBy}
+                    </td>
+                    <td className="py-3 px-4 text-slate-400 text-[11px]">
+                      {new Date(t.createdAt).toLocaleTimeString("en-IN")}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400">
+                      {formatPaise(t.amountPaise)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Recent Signed Audit History */}
+      {(data?.recentAudits || []).length > 0 && (
+        <div className="p-6 rounded-2xl bg-[#0E0E18] border border-white/[0.08] space-y-4">
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-400" />
+            Locked Cash Drawer Audits (Immutable Log)
+          </h2>
+          <div className="space-y-2.5">
+            {data.recentAudits.map((audit: any) => (
+              <div
+                key={audit.id}
+                className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <div className="font-semibold text-white">
+                    Audited by {audit.actorName}{" "}
+                    <span className="text-slate-500 font-normal ml-2">
+                      {new Date(audit.createdAt).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="text-slate-400 mt-0.5">{audit.reason}</div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-bold shrink-0 ${
+                    audit.variancePaise === 0
+                      ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                      : audit.variancePaise < 0
+                      ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                      : "bg-amber-500/10 text-amber-300 border border-amber-500/30"
+                  }`}
+                >
+                  Variance: {audit.variancePaise > 0 ? `+${formatPaise(audit.variancePaise)}` : formatPaise(audit.variancePaise)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

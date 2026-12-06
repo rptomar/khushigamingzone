@@ -19,6 +19,7 @@ import {
   DollarSign,
   Tablet,
   Gamepad2,
+  Wrench,
 } from "lucide-react";
 
 export default function OwnerSettingsPage() {
@@ -105,6 +106,27 @@ export default function OwnerSettingsPage() {
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
     toast.success("Kiosk link copied to clipboard!");
+  };
+
+  const handleToggleMaintenance = async (resObj: any) => {
+    const nextStatus = resObj.status === "maintenance" ? "available" : "maintenance";
+    try {
+      const res = await fetch("/api/resources", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: resObj.id, status: nextStatus }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      toast.success(
+        nextStatus === "maintenance"
+          ? `${resObj.name} placed in Maintenance`
+          : `${resObj.name} marked Available`
+      );
+      fetchSettingsData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update station status");
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -257,18 +279,31 @@ export default function OwnerSettingsPage() {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs">
-                  <span className="text-slate-400 font-mono">
+                <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs gap-2">
+                  <span className="text-slate-400 font-mono truncate">
                     Token: {res.deviceToken}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenQr(res.deviceToken, res.name)}
-                    className="text-violet-400 hover:text-violet-300 flex items-center gap-1 font-semibold"
-                  >
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>View QR</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(res.status === "available" || res.status === "maintenance") && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMaintenance(res)}
+                        className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                        title={res.status === "maintenance" ? "Restore to Available" : "Set Maintenance Mode"}
+                      >
+                        <Wrench className="w-3.5 h-3.5" />
+                        <span>{res.status === "maintenance" ? "Restore" : "Maint."}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenQr(res.deviceToken, res.name)}
+                      className="text-violet-400 hover:text-violet-300 flex items-center gap-1 font-semibold"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>View QR</span>
+                    </button>
+                  </div>
                 </div>
               </GlowCard>
             ))}

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { and, eq, gte, inArray } from "drizzle-orm";
 import { db, alerts, invoices, sessions } from "@/lib/db";
 import { getAuthSession } from "@/lib/auth/session";
@@ -44,7 +45,11 @@ export async function GET(req: NextRequest) {
       if (session.status === "active") {
         const durationHours = (now - session.startedAt.getTime()) / 3600000;
         if (durationHours > 4) {
-          const alertId = `alert-long-${session.id}`;
+          const alertId = crypto
+            .createHash("sha1")
+            .update(`long:${session.id}`)
+            .digest("hex")
+            .slice(0, 32);
           const [existing] = await db
             .select({ id: alerts.id })
             .from(alerts)
@@ -71,7 +76,11 @@ export async function GET(req: NextRequest) {
       if (session.status === "stopping" && session.stopRequestedAt) {
         const waitingMins = (now - session.stopRequestedAt.getTime()) / 60000;
         if (waitingMins > 10) {
-          const alertId = `alert-wait-${session.id}`;
+          const alertId = crypto
+            .createHash("sha1")
+            .update(`wait:${session.id}`)
+            .digest("hex")
+            .slice(0, 32);
           const [existing] = await db
             .select({ id: alerts.id })
             .from(alerts)
@@ -110,7 +119,11 @@ export async function GET(req: NextRequest) {
 
     for (const [tenantId, voidCount] of voidsByTenant.entries()) {
       if (voidCount >= 3) {
-        const alertId = `alert-void-spike-${tenantId}-${new Date().toISOString().slice(0, 10)}`;
+        const alertId = crypto
+          .createHash("sha1")
+          .update(`voids:${tenantId}:${new Date().toISOString().slice(0, 10)}`)
+          .digest("hex")
+          .slice(0, 32);
         const [existing] = await db
           .select({ id: alerts.id })
           .from(alerts)

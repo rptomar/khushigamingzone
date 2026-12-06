@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
+import { broadcastAuthChange } from "@/components/premium/SessionGuardBar";
 import { GlowCard } from "@/components/premium/GlowCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,6 +70,7 @@ export default function LoginPage() {
         throw new Error(data.error || "Login failed");
       }
 
+      broadcastAuthChange();
       toast.success(`Welcome back, ${data.user.name}!`);
 
       if (redirectPath) {
@@ -165,6 +167,9 @@ export default function LoginPage() {
               <Key className="w-3.5 h-3.5 text-amber-400" />
               1-Click Demo Logins
             </span>
+            <p className="text-[11px] text-slate-500">
+              Tip: Sign in as <strong className="text-slate-300">Platform Super Admin</strong> to open Super Admin, Owner, Reception, and Kiosk tabs simultaneously in the same browser.
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {demoAccounts.map((acc) => (
                 <button

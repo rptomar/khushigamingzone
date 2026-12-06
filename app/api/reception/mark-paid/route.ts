@@ -32,9 +32,11 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, ...result });
   } catch (err: any) {
-    return NextResponse.json(
-      { error: err.message || "Failed to mark invoice paid" },
-      { status: 500 }
-    );
+    const msg = err?.message || "Failed to mark invoice paid";
+    const isConflict =
+      msg.includes("already paid") ||
+      msg.includes("voided") ||
+      msg.includes("Insufficient");
+    return NextResponse.json({ error: msg }, { status: isConflict ? 409 : 500 });
   }
 }

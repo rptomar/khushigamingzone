@@ -164,7 +164,7 @@ export async function POST(req: NextRequest) {
       .limit(1);
 
     if (!customer) {
-      const custId = `cust-${crypto.randomUUID()}`;
+      const custId = crypto.randomUUID();
       const [inserted] = await db
         .insert(customers)
         .values({

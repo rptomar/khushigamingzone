@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
 import crypto from "crypto";
+import { eq } from "drizzle-orm";
 import {
   db,
   auditLog,
   devices,
   outlets,
+  payments,
   resources,
   resourceTypes,
   saasPlans,
@@ -15,14 +16,52 @@ import {
 } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/jwt";
 import { requireAuthSession, DEFAULT_TENANT_ID } from "@/lib/auth/session";
-import { hashDeviceToken } from "@/lib/db/scoped";
+import { hashDeviceToken, getScopedDb } from "@/lib/db/scoped";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const auth = await requireAuthSession("manage:tenants");
     if (auth.errorResponse) return auth.errorResponse;
+
+    const { searchParams } = new URL(req.url);
+    const inspectTenantId = searchParams.get("inspectTenantId");
+
+    // Read-only isolated tenant inspector (does not mutate browser session cookie!)
+    if (inspectTenantId) {
+      const scoped = getScopedDb(inspectTenantId);
+      const [tenant, tenantResources, recentAlerts, tenantPayments] = await Promise.all([
+        scoped.getTenant(),
+        scoped.getResources(),
+        scoped.getAlerts(false),
+        db.select().from(payments).where(eq(payments.tenantId, inspectTenantId)),
+      ]);
+
+      if (!tenant) {
+        return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
+      }
+
+      const totalRevenuePaise = tenantPayments
+        .filter((p) => p.status === "completed")
+        .reduce((sum, p) => sum + p.amountPaise, 0);
+
+      return NextResponse.json({
+        inspection: {
+          tenant: {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            status: tenant.status,
+            upiVpa: tenant.upiVpa,
+            invoicePrefix: tenant.invoicePrefix,
+          },
+          resources: tenantResources,
+          unresolvedAlertsCount: recentAlerts.length,
+          totalRevenuePaise,
+        },
+      });
+    }
 
     const [tenantRows, planRows, subRows, outletRows, resourceRows, ownerRows] = await Promise.all([
       db.select().from(tenants).orderBy(tenants.createdAt),
@@ -112,9 +151,8 @@ export async function POST(req: NextRequest) {
     }
 
     const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-    const tenantId = `tenant-${cleanSlug}-${Date.now().toString().slice(-4)}`;
+    const tenantId = crypto.randomUUID();
 
-    // Match SaaS plan
     const feePaise = (Number(monthlyFeeRupees) || 4999) * 100;
     const saasPlanId =
       feePaise >= 800000
@@ -147,7 +185,7 @@ export async function POST(req: NextRequest) {
       currentPeriodEnd: nextMonth,
     });
 
-    const outletId = `outlet-${tenantId}-1`;
+    const outletId = crypto.randomUUID();
     await db.insert(outlets).values({
       id: outletId,
       tenantId,
@@ -157,7 +195,6 @@ export async function POST(req: NextRequest) {
       active: true,
     });
 
-    // Provision owner login account for new tenant
     const tempPasswordHash = await hashPassword("owner123");
     const emailToUse = (ownerEmail || `owner@${cleanSlug}.com`).toLowerCase();
     await db
@@ -174,8 +211,7 @@ export async function POST(req: NextRequest) {
       })
       .onConflictDoNothing();
 
-    // Provision initial resource type + tables
-    const typeId = `type-snooker-${tenantId}`;
+    const typeId = crypto.randomUUID();
     await db.insert(resourceTypes).values({
       id: typeId,
       tenantId,
@@ -188,8 +224,8 @@ export async function POST(req: NextRequest) {
 
     const numTables = Math.min(20, Math.max(1, parseInt(tablesCount) || 4));
     for (let i = 1; i <= numTables; i++) {
-      const resId = `res-${tenantId}-${i}`;
-      const plainToken = `kiosk-${cleanSlug}-${i}`;
+      const resId = crypto.randomUUID();
+      const plainToken = `kiosk-${cleanSlug.slice(0, 20)}-${i}`;
       await db.insert(resources).values({
         id: resId,
         tenantId,

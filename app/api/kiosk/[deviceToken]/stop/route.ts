@@ -26,6 +26,8 @@ export async function POST(
 
     return NextResponse.json({ success: true, session });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Failed to request session stop" }, { status: 500 });
+    const msg = err?.message || "Failed to request session stop";
+    const isConflict = msg.includes("already") || msg.includes("Illegal");
+    return NextResponse.json({ error: msg }, { status: isConflict ? 409 : 500 });
   }
 }

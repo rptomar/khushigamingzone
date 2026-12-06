@@ -37,9 +37,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, session });
   } catch (err: any) {
-    return NextResponse.json(
-      { error: err.message || "Failed to start walk-in session" },
-      { status: 500 }
-    );
+    const msg = err?.message || "Failed to start walk-in session";
+    const isConflict = msg.includes("no longer available") || msg.includes("currently");
+    return NextResponse.json({ error: msg }, { status: isConflict ? 409 : 500 });
   }
 }

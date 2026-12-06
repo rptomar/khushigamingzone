@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
+import { SessionGuardBar } from "@/components/premium/SessionGuardBar";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard,
@@ -11,7 +12,6 @@ import {
   AlertTriangle,
   History,
   Settings,
-  LogOut,
   ExternalLink,
   ChevronDown,
   Layers,
@@ -19,7 +19,6 @@ import {
   Users,
   Crown,
 } from "lucide-react";
-import { toast } from "sonner";
 
 export default function OwnerLayout({
   children,
@@ -27,8 +26,6 @@ export default function OwnerLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
-  const [loggingOut, setLoggingOut] = useState(false);
 
   const navItems = [
     { label: "Overview", href: "/owner", icon: LayoutDashboard },
@@ -40,19 +37,6 @@ export default function OwnerLayout({
     { label: "Cash Audit", href: "/owner/reconciliation", icon: Banknote },
     { label: "Settings", href: "/owner/settings", icon: Settings },
   ];
-
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      toast.success("Signed out successfully");
-      router.push("/login");
-    } catch {
-      router.push("/login");
-    } finally {
-      setLoggingOut(false);
-    }
-  };
 
   return (
     <div className="min-h-screen bg-[#07070B] text-slate-100 flex flex-col">
@@ -103,16 +87,7 @@ export default function OwnerLayout({
               </Button>
             </Link>
 
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="text-xs text-slate-400 hover:text-rose-400 gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Logout</span>
-            </Button>
+            <SessionGuardBar expectedPanel="owner" />
           </div>
         </div>
       </header>

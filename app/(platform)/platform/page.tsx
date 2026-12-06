@@ -34,6 +34,9 @@ import { toast } from "sonner";
 export default function PlatformResellerPage() {
   const [search, setSearch] = useState("");
   const [onboardModalOpen, setOnboardModalOpen] = useState(false);
+  const [inspectModalOpen, setInspectModalOpen] = useState(false);
+  const [inspectData, setInspectData] = useState<any | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // New Tenant Form State
@@ -90,10 +93,23 @@ export default function PlatformResellerPage() {
     }
   };
 
-  const handleImpersonate = (tenant: any) => {
-    toast.info(`Switched view to ${tenant.name}`, {
-      description: `Viewing remote telemetry for Tenant ID: ${tenant.id}. You can inspect tables and logs.`,
-    });
+  const handleImpersonate = async (tenant: any) => {
+    setInspectModalOpen(true);
+    setInspectLoading(true);
+    setInspectData(null);
+    try {
+      const res = await fetch(
+        `/api/platform/tenants?inspectTenantId=${encodeURIComponent(tenant.id)}`
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to inspect tenant");
+      setInspectData(json.inspection);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load remote tenant telemetry");
+      setInspectModalOpen(false);
+    } finally {
+      setInspectLoading(false);
+    }
   };
 
   const handleOnboardSubmit = async () => {
@@ -490,6 +506,82 @@ export default function PlatformResellerPage() {
               <span>Complete Onboarding</span>
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Isolated Remote Tenant Telemetry Inspector Modal */}
+      <Dialog open={inspectModalOpen} onOpenChange={setInspectModalOpen}>
+        <DialogContent className="bg-[#0E0E18] border border-white/10 text-white max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Building2 className="w-5 h-5 text-cyan-400" />
+              Remote Tenant Inspector (Read-Only Scoped View)
+            </DialogTitle>
+          </DialogHeader>
+
+          {inspectLoading ? (
+            <div className="py-12 flex flex-col items-center gap-3 text-xs text-slate-400">
+              <RefreshCw className="w-5 h-5 text-cyan-400 animate-spin" />
+              <span>Querying tenant telemetry from Neon Postgres...</span>
+            </div>
+          ) : inspectData ? (
+            <div className="space-y-4 text-xs">
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-base font-bold text-white">{inspectData.tenant.name}</div>
+                  <div className="text-[11px] font-mono text-cyan-400">
+                    app.ps07gaming.com/{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] uppercase text-slate-400">Recorded Revenue</div>
+                  <div className="text-lg font-black font-mono text-emerald-400">
+                    {formatPaise(inspectData.totalRevenuePaise || 0)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-slate-400">Stations</div>
+                  <div className="text-xl font-bold font-mono text-white">
+                    {inspectData.resources.length}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-slate-400">Active Play</div>
+                  <div className="text-xl font-bold font-mono text-cyan-400">
+                    {inspectData.resources.filter((r: any) => r.status !== "available").length}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-slate-400">Open Alerts</div>
+                  <div className="text-xl font-bold font-mono text-rose-400">
+                    {inspectData.unresolvedAlertsCount}
+                  </div>
+                </div>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto space-y-2">
+                {inspectData.resources.map((r: any) => (
+                  <div
+                    key={r.id}
+                    className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between"
+                  >
+                    <div>
+                      <div className="font-semibold text-white">{r.name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {r.typeCode.toUpperCase()} • {formatPaise(r.hourlyRatePaise)}/hr • Kiosk: {r.deviceToken}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white/[0.06] text-slate-300">
+                      {r.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </DialogContent>
       </Dialog>
     </div>

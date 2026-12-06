@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useLive } from "@/lib/hooks/useLive";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
@@ -25,6 +25,8 @@ import {
   ChevronLeft,
   QrCode,
   Zap,
+  FileText,
+  Wrench,
 } from "lucide-react";
 
 type KioskStep = "idle" | "phone" | "otp" | "plan" | "running" | "stopping" | "payment" | "success";
@@ -57,15 +59,21 @@ export default function KioskPage() {
   const [selectedPlan, setSelectedPlan] = useState<"hourly" | "membership">("hourly");
   const [submitting, setSubmitting] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+  const [lastPaidInvoiceId, setLastPaidInvoiceId] = useState<string | null>(null);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sync step with server session state
   useEffect(() => {
     if (!session || session.status === "paid") {
       if (step === "running" || step === "stopping" || step === "payment") {
         // Just got paid on reception! Trigger success confetti
-        triggerSuccessCelebration();
+        triggerSuccessCelebration(invoice?.id);
       }
     } else if (session.status === "active" || session.status === "paused") {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+        successTimerRef.current = null;
+      }
       setStep("running");
     } else if (session.status === "stopping") {
       setStep("stopping");
@@ -74,7 +82,14 @@ export default function KioskPage() {
     }
   }, [session?.status, resource?.status]);
 
-  const triggerSuccessCelebration = () => {
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    };
+  }, []);
+
+  const triggerSuccessCelebration = (paidInvId?: string) => {
+    if (paidInvId) setLastPaidInvoiceId(paidInvId);
     setStep("success");
     confetti({
       particleCount: 120,
@@ -83,11 +98,15 @@ export default function KioskPage() {
       colors: ["#8B5CF6", "#06B6D4", "#F59E0B", "#10B981"],
     });
 
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
     // Auto-reset to idle after 8 seconds as per brief
-    setTimeout(() => {
+    successTimerRef.current = setTimeout(() => {
       setStep("idle");
       setPhone("");
       setOtp("");
+      setDevOtpHint(null);
+      setActiveMembership(null);
+      setSelectedPlan("hourly");
       mutate();
     }, 8000);
   };
@@ -300,19 +319,29 @@ export default function KioskPage() {
               </p>
             </div>
 
-            {/* Giant Animated Tap to Start Button */}
-            <button
-              type="button"
-              onClick={() => setStep("phone")}
-              className="group relative flex items-center justify-center gap-4 px-12 py-7 rounded-3xl bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 text-white font-extrabold text-2xl shadow-2xl shadow-violet-600/40 hover:shadow-violet-600/60 active:scale-95 transition-all duration-200 border border-white/20"
-            >
-              <div className="p-3 rounded-2xl bg-white/20 group-hover:scale-110 transition-transform">
-                <Play className="w-8 h-8 fill-current" />
+            {/* Giant Animated Tap to Start Button (disabled when under maintenance) */}
+            {resource.status === "maintenance" ? (
+              <div className="px-8 py-6 rounded-3xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex flex-col items-center gap-2 max-w-md">
+                <Wrench className="w-8 h-8 text-amber-400" />
+                <div className="text-lg font-bold text-white">Station Under Maintenance</div>
+                <p className="text-xs text-slate-400">
+                  This table is temporarily paused by management. Please choose another available station or ask reception.
+                </p>
               </div>
-              <span className="tracking-wide uppercase font-[family-name:var(--font-display)]">
-                Tap to Start Playing
-              </span>
-            </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStep("phone")}
+                className="group relative flex items-center justify-center gap-4 px-12 py-7 rounded-3xl bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500 text-white font-extrabold text-2xl shadow-2xl shadow-violet-600/40 hover:shadow-violet-600/60 active:scale-95 transition-all duration-200 border border-white/20"
+              >
+                <div className="p-3 rounded-2xl bg-white/20 group-hover:scale-110 transition-transform">
+                  <Play className="w-8 h-8 fill-current" />
+                </div>
+                <span className="tracking-wide uppercase font-[family-name:var(--font-display)]">
+                  Tap to Start Playing
+                </span>
+              </button>
+            )}
 
             <p className="text-xs text-slate-400 max-w-md">
               Instant login with your mobile number. Live automated per-minute billing.
@@ -457,11 +486,20 @@ export default function KioskPage() {
 
               {/* Membership Option */}
               <div
-                onClick={() => setSelectedPlan("membership")}
-                className={`p-6 rounded-2xl border cursor-pointer transition-all ${selectedPlan === "membership"
-                    ? "bg-amber-500/20 border-amber-500 ring-2 ring-amber-500/40 shadow-xl shadow-amber-500/20"
-                    : "bg-white/[0.04] border-white/10 hover:border-white/20"
-                  }`}
+                onClick={() => {
+                  if (!activeMembership) {
+                    toast.info("No active VIP pass for this phone. Select Standard Pay-Per-Play or ask reception.");
+                    return;
+                  }
+                  setSelectedPlan("membership");
+                }}
+                className={`p-6 rounded-2xl border transition-all ${
+                  !activeMembership
+                    ? "bg-white/[0.02] border-white/[0.06] opacity-60 cursor-not-allowed"
+                    : selectedPlan === "membership"
+                    ? "bg-amber-500/20 border-amber-500 ring-2 ring-amber-500/40 shadow-xl shadow-amber-500/20 cursor-pointer"
+                    : "bg-white/[0.04] border-white/10 hover:border-white/20 cursor-pointer"
+                }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
@@ -568,13 +606,13 @@ export default function KioskPage() {
           <div className="w-full max-w-md text-center space-y-6 animate-in zoom-in-95 duration-400 flex flex-col items-center">
             <div className="space-y-1">
               <span className="text-xs font-mono text-slate-400 uppercase tracking-widest">
-                Invoice #{invoice?.invoiceNo || "KGZ-0000"}
+                Invoice #{invoice?.invoiceNo || "PS07-0000"}
               </span>
               <h2 className="text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
                 {formatPaise(invoice?.totalPaise || data?.runningAmountPaise || 0)}
               </h2>
-              <span className="text-xs text-slate-400">
-                Includes 18% GST ({formatPaise(invoice?.gstPaise || 0)})
+              <span className="text-xs text-slate-400 block">
+                Play Charge: {formatPaise(invoice?.subtotalPaise ?? data?.runningAmountPaise ?? 0)} + 18% GST ({formatPaise(invoice?.gstPaise || 0)})
               </span>
             </div>
 
@@ -601,15 +639,30 @@ export default function KioskPage() {
               Waiting for payment detection... You can also pay cash at reception.
             </p>
 
-            {/* Dev mode simulation button for instant zero-key test */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleSimulatePayment}
-              className="text-xs font-bold text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
-            >
-              Simulate Instant UPI Payment (Dev Demo)
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {invoice?.id && (
+                <a
+                  href={`/api/invoices/${invoice.id}/pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Button variant="outline" size="sm" className="text-xs gap-1.5 border-white/15">
+                    <FileText className="w-3.5 h-3.5 text-violet-400" />
+                    <span>View Invoice PDF</span>
+                  </Button>
+                </a>
+              )}
+
+              {/* Dev mode simulation button for instant zero-key test */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleSimulatePayment}
+                className="text-xs font-bold text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+              >
+                Simulate Instant UPI Payment (Dev Demo)
+              </Button>
+            </div>
           </div>
         )}
 
@@ -631,6 +684,19 @@ export default function KioskPage() {
                 Your official GST tax invoice has been sent to your WhatsApp.
               </p>
             </div>
+
+            {lastPaidInvoiceId && (
+              <a
+                href={`/api/invoices/${lastPaidInvoiceId}/pdf`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Button variant="outline" size="sm" className="text-xs gap-1.5 border-white/15">
+                  <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Download Receipt PDF</span>
+                </Button>
+              </a>
+            )}
 
             <span className="text-[11px] font-mono text-slate-500">
               Screen resets automatically in a few seconds...

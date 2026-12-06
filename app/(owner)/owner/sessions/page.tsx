@@ -129,7 +129,9 @@ export default function SessionsHistoryPage() {
             <option value="all">All Statuses</option>
             <option value="paid">Paid & Completed</option>
             <option value="active">Currently Running</option>
+            <option value="paused">Paused</option>
             <option value="stopping">Stop Requested</option>
+            <option value="billed">Awaiting Payment</option>
           </select>
         </div>
       </div>

@@ -27,9 +27,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, ...result });
   } catch (err: any) {
-    return NextResponse.json(
-      { error: err.message || "Failed to confirm stop" },
-      { status: 500 }
-    );
+    const msg = err?.message || "Failed to confirm stop";
+    const isConflict = msg.includes("already") || msg.includes("Illegal");
+    return NextResponse.json({ error: msg }, { status: isConflict ? 409 : 500 });
   }
 }
