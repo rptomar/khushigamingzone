@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useLive } from "@/lib/hooks/useLive";
-import { formatPaise } from "@/lib/utils";
+import {
+  computeLiveElapsedSeconds,
+  computeLiveRunningChargePaise,
+  formatDuration,
+  formatPaise,
+} from "@/lib/utils";
 import {
   TrendingUp,
   Clock,
@@ -42,6 +47,19 @@ export default function OwnerDashboardPage() {
   });
 
   const [selectedTable, setSelectedTable] = useState<any | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+
+  useEffect(() => {
+    if (data?.serverTimeMs) {
+      setClockOffsetMs(data.serverTimeMs - Date.now());
+    }
+  }, [data?.serverTimeMs]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   if (isLoading && !data) {
     return (
@@ -350,6 +368,28 @@ export default function OwnerDashboardPage() {
           {analytics.floorMap.map((table: any) => {
             const isRunning = table.status === "running";
             const isStopping = table.status === "stopping" || table.status === "awaiting_payment";
+            const sess = table.currentSession;
+            const liveElapsed = sess
+              ? computeLiveElapsedSeconds({
+                  startedAt: sess.startedAt,
+                  status: sess.status,
+                  serverElapsedSeconds: sess.elapsedSeconds ?? (sess.elapsedMinutes || 0) * 60,
+                  pausedTotalSec: sess.pausedTotalSec,
+                  lastPausedAt: sess.lastPausedAt,
+                  effectivePausedSec: sess.effectivePausedSec,
+                  nowMs,
+                  clockOffsetMs,
+                })
+              : 0;
+            const liveAmountPaise = sess
+              ? computeLiveRunningChargePaise({
+                  liveElapsedSeconds: liveElapsed,
+                  serverAmountPaise: sess.amountPaise,
+                  effectiveRatePerHourPaise: sess.effectiveRatePerHourPaise,
+                  supportsLiveCharge: sess.supportsLiveCharge,
+                  status: sess.status,
+                })
+              : 0;
 
             return (
               <div
@@ -389,13 +429,13 @@ export default function OwnerDashboardPage() {
                     <div className="flex justify-between text-xs">
                       <span className="text-slate-400">Elapsed</span>
                       <span className="font-mono text-cyan-300 font-bold">
-                        {table.currentSession.elapsedMinutes} mins
+                        {formatDuration(liveElapsed)}
                       </span>
                     </div>
                     <div className="flex justify-between text-xs">
                       <span className="text-slate-400">Running Bill</span>
                       <span className="font-mono text-emerald-400 font-bold">
-                        {formatPaise(table.currentSession.amountPaise)}
+                        {formatPaise(liveAmountPaise)}
                       </span>
                     </div>
                     <div className="flex justify-between text-[11px] text-slate-500 truncate">
@@ -457,13 +497,46 @@ export default function OwnerDashboardPage() {
                   <div className="flex justify-between">
                     <span className="text-slate-400">Elapsed Play Time</span>
                     <span className="font-mono font-bold text-cyan-300">
-                      {selectedTable.currentSession.elapsedMinutes} mins
+                      {formatDuration(
+                        computeLiveElapsedSeconds({
+                          startedAt: selectedTable.currentSession.startedAt,
+                          status: selectedTable.currentSession.status,
+                          serverElapsedSeconds:
+                            selectedTable.currentSession.elapsedSeconds ??
+                            (selectedTable.currentSession.elapsedMinutes || 0) * 60,
+                          pausedTotalSec: selectedTable.currentSession.pausedTotalSec,
+                          lastPausedAt: selectedTable.currentSession.lastPausedAt,
+                          effectivePausedSec: selectedTable.currentSession.effectivePausedSec,
+                          nowMs,
+                          clockOffsetMs,
+                        })
+                      )}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Estimated Charge</span>
                     <span className="font-mono font-bold text-emerald-400">
-                      {formatPaise(selectedTable.currentSession.amountPaise)}
+                      {formatPaise(
+                        computeLiveRunningChargePaise({
+                          liveElapsedSeconds: computeLiveElapsedSeconds({
+                            startedAt: selectedTable.currentSession.startedAt,
+                            status: selectedTable.currentSession.status,
+                            serverElapsedSeconds:
+                              selectedTable.currentSession.elapsedSeconds ??
+                              (selectedTable.currentSession.elapsedMinutes || 0) * 60,
+                            pausedTotalSec: selectedTable.currentSession.pausedTotalSec,
+                            lastPausedAt: selectedTable.currentSession.lastPausedAt,
+                            effectivePausedSec: selectedTable.currentSession.effectivePausedSec,
+                            nowMs,
+                            clockOffsetMs,
+                          }),
+                          serverAmountPaise: selectedTable.currentSession.amountPaise,
+                          effectiveRatePerHourPaise:
+                            selectedTable.currentSession.effectiveRatePerHourPaise,
+                          supportsLiveCharge: selectedTable.currentSession.supportsLiveCharge,
+                          status: selectedTable.currentSession.status,
+                        })
+                      )}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -475,7 +548,7 @@ export default function OwnerDashboardPage() {
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-slate-400 text-center">
-                  Station is currently vacant and ready for walk-in or kiosk OTP start.
+                  Station is currently vacant and ready for walk-in or kiosk start.
                 </div>
               )}
 

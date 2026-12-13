@@ -9,7 +9,12 @@ import { StatusPill } from "@/components/premium/StatusPill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatDuration, formatPaise } from "@/lib/utils";
+import {
+  computeLiveElapsedSeconds,
+  computeLiveRunningChargePaise,
+  formatDuration,
+  formatPaise,
+} from "@/lib/utils";
 import { playAlertChime } from "@/lib/audio/chime";
 import { toast } from "sonner";
 import {
@@ -41,6 +46,7 @@ export default function ReceptionBoardPage() {
 
   // Live short-polling (3s) for the real-time reception board
   const { data, mutate, isReconnecting } = useLive<{
+    serverTimeMs?: number;
     tables: any[];
     bookings?: any[];
     summary: {
@@ -69,6 +75,12 @@ export default function ReceptionBoardPage() {
   };
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  useEffect(() => {
+    if (data?.serverTimeMs) {
+      setClockOffsetMs(data.serverTimeMs - Date.now());
+    }
+  }, [data?.serverTimeMs]);
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
@@ -465,6 +477,28 @@ export default function ReceptionBoardPage() {
               ? "border-yellow-500/40 shadow-[0_0_20px_rgba(234,179,8,0.15)]"
               : "border-white/[0.08]";
 
+            const liveElapsed = table.session
+              ? computeLiveElapsedSeconds({
+                  startedAt: table.session.startedAt,
+                  status: table.session.status,
+                  serverElapsedSeconds: table.elapsedSeconds,
+                  pausedTotalSec: table.session.pausedTotalSec,
+                  lastPausedAt: table.session.lastPausedAt,
+                  effectivePausedSec: table.effectivePausedSec,
+                  nowMs,
+                  clockOffsetMs,
+                })
+              : 0;
+            const liveChargePaise = table.session
+              ? computeLiveRunningChargePaise({
+                  liveElapsedSeconds: liveElapsed,
+                  serverAmountPaise: table.runningAmountPaise,
+                  effectiveRatePerHourPaise: table.effectiveRatePerHourPaise,
+                  supportsLiveCharge: table.supportsLiveCharge,
+                  status: table.session.status,
+                })
+              : 0;
+
             return (
               <div
                 key={table.id}
@@ -561,7 +595,7 @@ export default function ReceptionBoardPage() {
                         Play Time
                       </span>
                       <span className="text-xl font-extrabold text-white font-mono mt-0.5 block">
-                        {formatDuration(table.elapsedSeconds)}
+                        {formatDuration(liveElapsed)}
                       </span>
                     </div>
 
@@ -573,7 +607,7 @@ export default function ReceptionBoardPage() {
                         {formatPaise(
                           isAwaitingPay && table.invoice
                             ? table.invoice.totalPaise
-                            : table.runningAmountPaise
+                            : liveChargePaise
                         )}
                       </span>
                     </div>

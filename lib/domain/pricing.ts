@@ -21,10 +21,10 @@ export const DEFAULT_PRICING_PLANS: (PricingPlanConfig & { id: string; resourceT
     name: "Snooker Hourly Standard",
     type: "hourly",
     ratePaise: 30000,
-    minChargePaise: 5000,
-    billingIncrementMin: 15,
-    rounding: "up",
-    graceMin: 3,
+    minChargePaise: 0,
+    billingIncrementMin: 1,
+    rounding: "none",
+    graceMin: 0,
     peakRules: {
       enabled: true,
       peakMultiplier: 1.25,
@@ -39,10 +39,10 @@ export const DEFAULT_PRICING_PLANS: (PricingPlanConfig & { id: string; resourceT
     name: "English Pool Hourly",
     type: "hourly",
     ratePaise: 20000,
-    minChargePaise: 4000,
-    billingIncrementMin: 15,
-    rounding: "up",
-    graceMin: 3,
+    minChargePaise: 0,
+    billingIncrementMin: 1,
+    rounding: "none",
+    graceMin: 0,
   },
   {
     id: "plan-ps5-standard",
@@ -50,10 +50,10 @@ export const DEFAULT_PRICING_PLANS: (PricingPlanConfig & { id: string; resourceT
     name: "PS5 Pro Lounge Gaming",
     type: "hourly",
     ratePaise: 15000,
-    minChargePaise: 3000,
-    billingIncrementMin: 15,
-    rounding: "up",
-    graceMin: 3,
+    minChargePaise: 0,
+    billingIncrementMin: 1,
+    rounding: "none",
+    graceMin: 0,
     peakRules: {
       enabled: true,
       peakMultiplier: 1.2,
@@ -68,10 +68,10 @@ export const DEFAULT_PRICING_PLANS: (PricingPlanConfig & { id: string; resourceT
     name: "Table Tennis Olympic",
     type: "hourly",
     ratePaise: 12000,
-    minChargePaise: 3000,
-    billingIncrementMin: 15,
-    rounding: "up",
-    graceMin: 3,
+    minChargePaise: 0,
+    billingIncrementMin: 1,
+    rounding: "none",
+    graceMin: 0,
   },
   {
     id: "plan-carrom-standard",
@@ -79,10 +79,10 @@ export const DEFAULT_PRICING_PLANS: (PricingPlanConfig & { id: string; resourceT
     name: "Carrom Board Standard",
     type: "hourly",
     ratePaise: 8000,
-    minChargePaise: 2000,
-    billingIncrementMin: 15,
-    rounding: "up",
-    graceMin: 3,
+    minChargePaise: 0,
+    billingIncrementMin: 1,
+    rounding: "none",
+    graceMin: 0,
   },
 ];
 
@@ -153,8 +153,10 @@ export function computeCharge(input: ComputeChargeInput): ComputeChargeResult {
     }
   }
 
-  // Ensure at least 1 increment
-  billableMinutes = Math.max(inc, billableMinutes);
+  // Ensure at least 1 increment for block-rounded plans; pro-rata ("none") tracks exact seconds
+  if (plan.rounding !== "none") {
+    billableMinutes = Math.max(inc, billableMinutes);
+  }
 
   // 2. Membership Deduction
   const membershipDeductedMinutes = Math.min(billableMinutes, membershipMinutesAvailable);

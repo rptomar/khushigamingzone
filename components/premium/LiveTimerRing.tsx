@@ -11,6 +11,7 @@ interface LiveTimerRingProps {
   strokeWidth?: number;
   className?: string;
   isPaused?: boolean;
+  showRunningPrice?: boolean;
 }
 
 export function LiveTimerRing({
@@ -21,6 +22,7 @@ export function LiveTimerRing({
   strokeWidth = 12,
   className,
   isPaused = false,
+  showRunningPrice = true,
 }: LiveTimerRingProps) {
   const center = size / 2;
   const radius = center - strokeWidth * 2;
@@ -98,15 +100,17 @@ export function LiveTimerRing({
           {formatDuration(elapsedSeconds)}
         </div>
 
-        {/* Running Amount */}
-        <div className="mt-3 flex flex-col items-center">
-          <span className="text-[11px] text-slate-400 uppercase tracking-wider">
-            Current Bill
-          </span>
-          <span className="text-2xl sm:text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-yellow-500 font-[family-name:var(--font-mono)]">
-            {formatPaise(runningAmountPaise)}
-          </span>
-        </div>
+        {/* Running Amount (hidden on Kiosk screen when showRunningPrice is false) */}
+        {showRunningPrice && (
+          <div className="mt-3 flex flex-col items-center">
+            <span className="text-[11px] text-slate-400 uppercase tracking-wider">
+              Current Bill
+            </span>
+            <span className="text-2xl sm:text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-yellow-500 font-[family-name:var(--font-mono)]">
+              {formatPaise(runningAmountPaise)}
+            </span>
+          </div>
+        )}
 
         {ratePerHourPaise && (
           <span className="mt-2 text-xs text-slate-500 font-[family-name:var(--font-mono)]">

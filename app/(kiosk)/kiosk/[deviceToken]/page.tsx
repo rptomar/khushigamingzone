@@ -10,7 +10,7 @@ import { KeypadInput } from "@/components/premium/KeypadInput";
 import { StatusPill } from "@/components/premium/StatusPill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatPaise } from "@/lib/utils";
+import { computeLiveElapsedSeconds, formatPaise } from "@/lib/utils";
 import { playAlertChime } from "@/lib/audio/chime";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
@@ -50,9 +50,11 @@ export default function KioskPage() {
 
   // Live polling (2.5s) for table & session state
   const { data, isLoading, mutate, isReconnecting } = useLive<{
+    serverTimeMs?: number;
     resource: any;
     session: any;
     elapsedSeconds: number;
+    effectivePausedSec?: number;
     runningAmountPaise: number;
     invoice?: any;
     upiQrDataUrl?: string;
@@ -88,20 +90,41 @@ export default function KioskPage() {
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [lastPaidInvoiceId, setLastPaidInvoiceId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const breakAlertedRef = useRef<boolean>(false);
 
-  // 1s ticker for live break countdown & 30-min payment countdown
+  // Sync server UTC clock offset when payload arrives
+  useEffect(() => {
+    if (data?.serverTimeMs) {
+      setClockOffsetMs(data.serverTimeMs - Date.now());
+    }
+  }, [data?.serverTimeMs]);
+
+  // 1s ticker for continuous stopwatch, break countdown & 30-min payment countdown
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
+  const liveElapsedSeconds = computeLiveElapsedSeconds({
+    startedAt: session?.startedAt,
+    status: session?.status,
+    serverElapsedSeconds: data?.elapsedSeconds || 0,
+    pausedTotalSec: session?.pausedTotalSec,
+    lastPausedAt: session?.lastPausedAt,
+    effectivePausedSec: data?.effectivePausedSec,
+    nowMs,
+    clockOffsetMs,
+    maxBreakSeconds: data?.breakLimitSeconds ?? 600,
+  });
+
   // Compute real-time break remaining & payment remaining
   const breakLimitSec = data?.breakLimitSeconds ?? 600;
+  const serverNowMs = nowMs + clockOffsetMs;
   const currentPauseLiveSec =
     session?.status === "paused" && session?.lastPausedAt
-      ? Math.max(0, Math.floor((nowMs - new Date(session.lastPausedAt).getTime()) / 1000))
+      ? Math.max(0, Math.floor((serverNowMs - new Date(session.lastPausedAt).getTime()) / 1000))
       : 0;
   const liveBreakUsedSec = (session?.pausedTotalSec || 0) + currentPauseLiveSec;
   const liveBreakRemainingSec = Math.max(0, breakLimitSec - liveBreakUsedSec);
@@ -112,13 +135,13 @@ export default function KioskPage() {
     invoice?.status === "issued" && invoice?.issuedAt
       ? Math.max(
           0,
-          Math.floor((new Date(invoice.issuedAt).getTime() + 30 * 60 * 1000 - nowMs) / 1000)
+          Math.floor((new Date(invoice.issuedAt).getTime() + 30 * 60 * 1000 - serverNowMs) / 1000)
         )
       : data?.paymentRemainingSeconds ?? null;
   const liveIsPaymentOverdue =
     invoice?.status === "issued" &&
     (Boolean(data?.isPaymentOverdue) ||
-      (invoice?.issuedAt ? nowMs - new Date(invoice.issuedAt).getTime() > 30 * 60 * 1000 : false));
+      (invoice?.issuedAt ? serverNowMs - new Date(invoice.issuedAt).getTime() > 30 * 60 * 1000 : false));
 
   useEffect(() => {
     if (liveIsBreakOverdue && !breakAlertedRef.current) {
@@ -661,13 +684,14 @@ export default function KioskPage() {
               </h2>
             </div>
 
-            {/* Circular Timer Ring with Live Counting Amount */}
+            {/* Circular Timer Ring (Kiosk hides running bill, keeps continuous 1s timer & hourly rate) */}
             <LiveTimerRing
-              elapsedSeconds={data?.elapsedSeconds || 0}
+              elapsedSeconds={liveElapsedSeconds}
               runningAmountPaise={data?.runningAmountPaise || 0}
               ratePerHourPaise={resource.hourlyRatePaise}
               size={340}
               isPaused={session?.status === "paused"}
+              showRunningPrice={false}
             />
 
             {/* 10-Minute Break Countdown / Overdue Alert */}

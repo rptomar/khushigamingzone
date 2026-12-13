@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { db, memberships, payments, resources, resourceTypes, sessions } from "@/lib/db";
-import { getScopedDb } from "@/lib/db/scoped";
+import { getScopedDb, MAX_BREAK_SECONDS } from "@/lib/db/scoped";
 import { requireAuthSession } from "@/lib/auth/session";
 import { computeCharge } from "@/lib/domain/pricing";
 
@@ -202,18 +202,47 @@ export async function GET() {
           : null;
 
         let elapsedMinutes = 0;
+        let elapsedSeconds = 0;
+        let effectivePausedSec = 0;
         let runningAmountPaise = 0;
+        let effectiveRatePerHourPaise = r.hourlyRatePaise;
+        let supportsLiveCharge = false;
+
         if (currentSession?.startedAt) {
+          const currentPauseSec =
+            currentSession.status === "paused" && currentSession.lastPausedAt
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (now.getTime() - new Date(currentSession.lastPausedAt).getTime()) / 1000
+                  )
+                )
+              : 0;
+          effectivePausedSec = Math.min(
+            MAX_BREAK_SECONDS,
+            currentSession.pausedTotalSec + currentPauseSec
+          );
+          const effectiveEnd = currentSession.endedAt
+            ? new Date(currentSession.endedAt)
+            : now;
+
           const plan = await scoped.getPlanConfigForResource(r, currentSession.planId);
           const charge = computeCharge({
             plan,
             startedAt: currentSession.startedAt,
-            endedAt: currentSession.lastPausedAt || now,
-            pausedSec: currentSession.pausedTotalSec,
+            endedAt: effectiveEnd,
+            pausedSec: effectivePausedSec,
             now,
           });
+          elapsedSeconds = charge.totalElapsedSeconds;
           elapsedMinutes = Math.max(1, Math.floor(charge.totalElapsedSeconds / 60));
           runningAmountPaise = charge.subtotalPaise;
+
+          const baseHourly =
+            plan.type === "per_minute" ? plan.ratePaise * 60 : plan.ratePaise;
+          effectiveRatePerHourPaise = Math.round(baseHourly * charge.peakMultiplier);
+          supportsLiveCharge =
+            plan.rounding === "none" && (plan.minChargePaise || 0) === 0;
         }
 
         return {
@@ -226,12 +255,19 @@ export async function GET() {
           currentSession: currentSession
             ? {
                 id: currentSession.id,
+                status: currentSession.status,
                 customerPhone: currentSession.customerPhone,
                 customerName: currentSession.customerName,
                 planName: currentSession.planName,
                 startedAt: currentSession.startedAt,
+                pausedTotalSec: currentSession.pausedTotalSec,
+                lastPausedAt: currentSession.lastPausedAt,
+                effectivePausedSec,
+                elapsedSeconds,
                 elapsedMinutes,
                 amountPaise: runningAmountPaise,
+                effectiveRatePerHourPaise,
+                supportsLiveCharge,
                 startedBy: currentSession.startedBy,
               }
             : null,
@@ -240,6 +276,7 @@ export async function GET() {
     );
 
     return NextResponse.json({
+      serverTimeMs: now.getTime(),
       revenueTodayPaise,
       revenueWeekPaise,
       revenueMonthPaise,

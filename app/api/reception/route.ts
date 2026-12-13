@@ -39,6 +39,9 @@ export async function GET() {
         let breakUsedSeconds = 0;
         let breakRemainingSeconds = MAX_BREAK_SECONDS;
         let isBreakOverdue = false;
+        let effectivePausedSec = 0;
+        let effectiveRatePerHourPaise = r.hourlyRatePaise;
+        let supportsLiveCharge = false;
         let paymentRemainingSeconds: number | null = null;
         let isPaymentOverdue = false;
 
@@ -59,7 +62,7 @@ export async function GET() {
             isBreakOverdue =
               session.status === "paused" && breakUsedSeconds > MAX_BREAK_SECONDS;
 
-            const effectivePausedSec = Math.min(MAX_BREAK_SECONDS, breakUsedSeconds);
+            effectivePausedSec = Math.min(MAX_BREAK_SECONDS, breakUsedSeconds);
             const effectiveEnd = session.endedAt ? new Date(session.endedAt) : now;
 
             elapsedSeconds = Math.max(
@@ -77,6 +80,17 @@ export async function GET() {
             });
 
             runningAmountPaise = chargeResult.subtotalPaise;
+            const isVipPass = Boolean(
+              session.notes?.includes("VIP:") ||
+                session.notes?.toLowerCase().includes("membership")
+            );
+            const baseHourly =
+              plan.type === "per_minute" ? plan.ratePaise * 60 : plan.ratePaise;
+            effectiveRatePerHourPaise = isVipPass
+              ? 0
+              : Math.round(baseHourly * chargeResult.peakMultiplier);
+            supportsLiveCharge =
+              !isVipPass && plan.rounding === "none" && (plan.minChargePaise || 0) === 0;
 
             if (session.status === "billed" || r.status === "awaiting_payment") {
               invoice = await scoped.getInvoiceBySessionId(session.id);
@@ -109,7 +123,10 @@ export async function GET() {
           ...r,
           session,
           elapsedSeconds,
+          effectivePausedSec,
           runningAmountPaise,
+          effectiveRatePerHourPaise,
+          supportsLiveCharge,
           invoice,
           upiQrDataUrl,
           upiDeepLink,
@@ -161,6 +178,7 @@ export async function GET() {
     const unpaidOverdueCount = tableCards.filter((c) => c.isPaymentOverdue).length;
 
     return NextResponse.json({
+      serverTimeMs: now.getTime(),
       tables: tableCards,
       bookings: upcomingBookings,
       summary: {

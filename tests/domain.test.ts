@@ -230,6 +230,27 @@ describe("Break Limits & VIP Membership Catalog", () => {
       expect(pack.validityDays).toBeGreaterThan(0);
     }
   });
+
+  it("increases live charge continuously every second under pro-rata per-minute billing (rounding: 'none')", () => {
+    const proRataPlan: PricingPlanConfig = {
+      type: "hourly",
+      ratePaise: 30000, // ₹300/hr = ₹5/min
+      minChargePaise: 0,
+      billingIncrementMin: 1,
+      rounding: "none",
+      graceMin: 0,
+    };
+    const start = new Date("2026-01-01T10:00:00Z");
+    const c8s = computeCharge({ plan: proRataPlan, startedAt: start, endedAt: new Date("2026-01-01T10:00:08Z") });
+    const c60s = computeCharge({ plan: proRataPlan, startedAt: start, endedAt: new Date("2026-01-01T10:01:00Z") });
+    const c92s = computeCharge({ plan: proRataPlan, startedAt: start, endedAt: new Date("2026-01-01T10:01:32Z") });
+
+    expect(c8s.subtotalPaise).toBe(67); // ₹0.67
+    expect(c60s.subtotalPaise).toBe(500); // ₹5.00
+    expect(c92s.subtotalPaise).toBe(767); // ₹7.67
+    expect(c92s.subtotalPaise).toBeGreaterThan(c60s.subtotalPaise);
+    expect(c60s.subtotalPaise).toBeGreaterThan(c8s.subtotalPaise);
+  });
 });
 
 

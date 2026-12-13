@@ -118,7 +118,10 @@ export async function GET(
       }),
       durationMinutes,
       planName: plan?.name || "Hourly Standard Plan",
-      rateDescription: `₹${hourlyRs} / hour (${plan?.billingIncrementMin || 15}m billing block)`,
+      rateDescription:
+        plan?.rounding === "none"
+          ? `₹${hourlyRs} / hour (Live per-minute billing)`
+          : `₹${hourlyRs} / hour (${plan?.billingIncrementMin || 15}m billing block)`,
       subtotalPaise: invoice.subtotalPaise,
       gstPaise: invoice.gstPaise,
       totalPaise: invoice.totalPaise,

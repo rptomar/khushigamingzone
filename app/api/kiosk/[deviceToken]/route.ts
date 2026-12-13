@@ -40,6 +40,7 @@ export async function GET(
     let breakUsedSeconds = 0;
     let breakRemainingSeconds = MAX_BREAK_SECONDS;
     let isBreakOverdue = false;
+    let effectivePausedSec = 0;
     let paymentRemainingSeconds: number | null = null;
     let isPaymentOverdue = false;
 
@@ -67,7 +68,7 @@ export async function GET(
         activeSession.status === "paused" && breakUsedSeconds > MAX_BREAK_SECONDS;
 
       // Free pause exclusion is capped at MAX_BREAK_SECONDS (10 mins)
-      const effectivePausedSec = Math.min(MAX_BREAK_SECONDS, breakUsedSeconds);
+      effectivePausedSec = Math.min(MAX_BREAK_SECONDS, breakUsedSeconds);
       const effectiveEnd = activeSession.endedAt ? new Date(activeSession.endedAt) : now;
 
       elapsedSeconds = Math.max(
@@ -116,9 +117,11 @@ export async function GET(
     }
 
     return NextResponse.json({
+      serverTimeMs: now.getTime(),
       resource,
       session: activeSession,
       elapsedSeconds,
+      effectivePausedSec,
       runningAmountPaise,
       invoice: invoiceData,
       upiQrDataUrl,

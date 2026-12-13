@@ -29,3 +29,76 @@ export function formatDuration(seconds: number): string {
     .padStart(2, "0")}`;
 }
 
+export function computeLiveElapsedSeconds(params: {
+  startedAt?: string | null;
+  status?: string | null;
+  serverElapsedSeconds: number;
+  pausedTotalSec?: number;
+  lastPausedAt?: string | null;
+  effectivePausedSec?: number;
+  nowMs: number;
+  clockOffsetMs?: number;
+  maxBreakSeconds?: number;
+}): number {
+  const {
+    startedAt,
+    status,
+    serverElapsedSeconds,
+    pausedTotalSec = 0,
+    lastPausedAt,
+    effectivePausedSec,
+    nowMs,
+    clockOffsetMs = 0,
+    maxBreakSeconds = 600,
+  } = params;
+
+  if (!startedAt) return serverElapsedSeconds || 0;
+  const serverNowMs = nowMs + clockOffsetMs;
+  const startedMs = new Date(startedAt).getTime();
+
+  if (status === "active") {
+    const paused = effectivePausedSec ?? Math.min(maxBreakSeconds, pausedTotalSec);
+    return Math.max(0, Math.floor((serverNowMs - startedMs) / 1000) - paused);
+  }
+
+  if (status === "paused" && lastPausedAt) {
+    const curPause = Math.max(
+      0,
+      Math.floor((serverNowMs - new Date(lastPausedAt).getTime()) / 1000)
+    );
+    const totalBreak = pausedTotalSec + curPause;
+    if (totalBreak <= maxBreakSeconds) {
+      return serverElapsedSeconds || 0;
+    }
+    return Math.max(0, Math.floor((serverNowMs - startedMs) / 1000) - maxBreakSeconds);
+  }
+
+  return serverElapsedSeconds || 0;
+}
+
+export function computeLiveRunningChargePaise(params: {
+  liveElapsedSeconds: number;
+  serverAmountPaise: number;
+  effectiveRatePerHourPaise?: number;
+  supportsLiveCharge?: boolean;
+  status?: string | null;
+}): number {
+  const {
+    liveElapsedSeconds,
+    serverAmountPaise,
+    effectiveRatePerHourPaise = 0,
+    supportsLiveCharge = false,
+    status,
+  } = params;
+
+  if (
+    supportsLiveCharge &&
+    effectiveRatePerHourPaise > 0 &&
+    (status === "active" || status === "paused")
+  ) {
+    return Math.round((liveElapsedSeconds / 3600) * effectiveRatePerHourPaise);
+  }
+
+  return serverAmountPaise || 0;
+}
+
