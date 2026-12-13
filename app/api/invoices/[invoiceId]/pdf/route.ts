@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { renderToBuffer } from "@react-pdf/renderer";
-import React from "react";
 import { eq, sql } from "drizzle-orm";
-import { InvoiceDocument, InvoicePdfData } from "@/lib/pdf/invoice-template";
+import type { InvoicePdfData } from "@/lib/pdf/invoice-template";
+import { renderInvoicePdfBuffer } from "@/lib/pdf/pdf-lib-renderers";
 import {
   db,
   customers,
@@ -130,11 +129,9 @@ export async function GET(
       status: invoice.status as InvoicePdfData["status"],
     };
 
-    const pdfBuffer = await renderToBuffer(
-      React.createElement(InvoiceDocument, { data: invoiceData }) as any
-    );
+    const pdfBytes = await renderInvoicePdfBuffer(invoiceData);
 
-    return new Response(pdfBuffer as any, {
+    return new Response(new Uint8Array(pdfBytes), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",

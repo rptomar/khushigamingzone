@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { paiseToRupees, rupeesToPaise, computeGst, applyDiscount } from "../lib/domain/money";
 import { computeCharge, PricingPlanConfig, AVAILABLE_MEMBERSHIP_PLANS } from "../lib/domain/pricing";
+import { renderInvoicePdfBuffer, renderQaGuidePdfBuffer } from "../lib/pdf/pdf-lib-renderers";
 import {
   validateSessionTransition,
   canTransition,
@@ -250,6 +251,43 @@ describe("Break Limits & VIP Membership Catalog", () => {
     expect(c92s.subtotalPaise).toBe(767); // ₹7.67
     expect(c92s.subtotalPaise).toBeGreaterThan(c60s.subtotalPaise);
     expect(c60s.subtotalPaise).toBeGreaterThan(c8s.subtotalPaise);
+  });
+});
+
+describe("Serverless PDF Generation (pdf-lib)", () => {
+  it("renders valid %PDF bytes for tax invoice without filesystem font dependencies", async () => {
+    const bytes = await renderInvoicePdfBuffer({
+      invoiceNo: "PS07-2026-1001",
+      issueDate: "13 Dec 2026, 10:00 PM",
+      tenantName: "Ps07 Gaming Arena",
+      outletName: "Nexus Mall Flagship Arena",
+      gstin: "07AAACK1234F1Z8",
+      upiVpa: "ps07gaming@upi",
+      customerPhone: "9820012345",
+      customerName: "Aarav Sharma",
+      tableName: "Snooker Table 1",
+      resourceTypeName: "snooker",
+      startedAt: "09:00 PM",
+      endedAt: "10:00 PM",
+      durationMinutes: 60,
+      planName: "Snooker Hourly Standard",
+      rateDescription: "₹300 / hour",
+      subtotalPaise: 30000,
+      gstPaise: 5400,
+      totalPaise: 35400,
+      paymentMethod: "upi",
+      status: "paid",
+    });
+    const head = Buffer.from(bytes.slice(0, 5)).toString("utf8");
+    expect(head).toBe("%PDF-");
+    expect(bytes.length).toBeGreaterThan(1500);
+  });
+
+  it("renders valid %PDF bytes for QA testing guide", async () => {
+    const bytes = await renderQaGuidePdfBuffer();
+    const head = Buffer.from(bytes.slice(0, 5)).toString("utf8");
+    expect(head).toBe("%PDF-");
+    expect(bytes.length).toBeGreaterThan(2000);
   });
 });
 

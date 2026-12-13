@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
-import { renderToBuffer } from "@react-pdf/renderer";
-import React from "react";
-import { QaTestingGuideDocument } from "@/lib/pdf/qa-guide-template";
+import { renderQaGuidePdfBuffer } from "@/lib/pdf/pdf-lib-renderers";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const buffer = await renderToBuffer(React.createElement(QaTestingGuideDocument) as any);
-    return new NextResponse(new Uint8Array(buffer), {
+    const pdfBytes = await renderQaGuidePdfBuffer();
+    return new NextResponse(new Uint8Array(pdfBytes), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
