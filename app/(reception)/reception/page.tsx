@@ -30,6 +30,8 @@ import {
   Calendar,
   Clock,
   CheckCircle2,
+  UtensilsCrossed,
+  ChefHat,
 } from "lucide-react";
 
 function formatCountdown(totalSec: number): string {
@@ -47,6 +49,7 @@ export default function ReceptionBoardPage() {
   // Live short-polling (3s) for the real-time reception board
   const { data, mutate, isReconnecting } = useLive<{
     serverTimeMs?: number;
+    foodEnabled?: boolean;
     tables: any[];
     bookings?: any[];
     summary: {
@@ -58,6 +61,7 @@ export default function ReceptionBoardPage() {
       stoppingRequestsCount: number;
       breakOverdueCount?: number;
       unpaidOverdueCount?: number;
+      activeFoodOrdersCount?: number;
     };
   }>("/api/reception", { refreshInterval: 3000 });
 
@@ -145,6 +149,9 @@ export default function ReceptionBoardPage() {
   const [paymentReason, setPaymentReason] = useState("");
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [checkingInBookingId, setCheckingInBookingId] = useState<string | null>(null);
+  const [ordersModalTable, setOrdersModalTable] = useState<any | null>(null);
+  const [settlingFood, setSettlingFood] = useState(false);
+  const [standaloneMethod, setStandaloneMethod] = useState<"upi" | "cash" | "card">("upi");
 
   const handleCheckInBooking = async (bookingId: string, bookingCode: string) => {
     setCheckingInBookingId(bookingId);
@@ -162,6 +169,26 @@ export default function ReceptionBoardPage() {
       toast.error(err.message || "Failed to check in booking");
     } finally {
       setCheckingInBookingId(null);
+    }
+  };
+
+  const handleSettleStandaloneFood = async (resourceId: string) => {
+    setSettlingFood(true);
+    try {
+      const res = await fetch("/api/reception/food-settle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resourceId, method: standaloneMethod }),
+      });
+      const resData = await res.json();
+      if (!res.ok) throw new Error(resData.error || "Settlement failed");
+      toast.success(`Food invoice ${resData.invoiceNo} settled via ${standaloneMethod.toUpperCase()}!`);
+      setOrdersModalTable(null);
+      mutate();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to settle table food");
+    } finally {
+      setSettlingFood(false);
     }
   };
 
@@ -338,6 +365,25 @@ export default function ReceptionBoardPage() {
             <Plus className="w-4 h-4" />
             <span>Start Walk-in</span>
           </Button>
+
+          {/* Kitchen KDS Shortcut (shown when Food System is active) */}
+          {data?.foodEnabled && (
+            <Link href="/kitchen">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-10 text-xs gap-1.5 border-amber-500/35 text-amber-300 hover:bg-amber-500/10"
+              >
+                <ChefHat className="w-4 h-4" />
+                <span className="hidden md:inline">Kitchen</span>
+                {(summary.activeFoodOrdersCount || 0) > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-black font-mono text-[10px] font-extrabold">
+                    {summary.activeFoodOrdersCount}
+                  </span>
+                )}
+              </Button>
+            </Link>
+          )}
 
           {/* Owner Dashboard Shortcut */}
           <Link href="/owner">
@@ -636,6 +682,26 @@ export default function ReceptionBoardPage() {
                     </div>
                   )}
 
+                  {/* Cafe / Food Orders Badge */}
+                  {table.foodSummary?.count > 0 && (
+                    <div className="mt-2.5 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-semibold text-amber-200 truncate">
+                          {table.foodSummary.count} Cafe Order{table.foodSummary.count > 1 ? "s" : ""}
+                          {table.foodSummary.pendingKitchenCount > 0 && (
+                            <span className="ml-1.5 text-[10px] font-mono text-amber-300 animate-pulse">
+                              ({table.foodSummary.pendingKitchenCount} in Kitchen)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-amber-300 shrink-0">
+                        +{formatPaise(table.foodSummary.totalPaise)}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Live Elapsed Stopwatch & Running Bill */}
                   <div className="mt-4 pt-3 border-t border-white/[0.06] grid grid-cols-2 gap-3">
                     <div>
@@ -664,6 +730,19 @@ export default function ReceptionBoardPage() {
 
                 {/* Contextual Action Buttons */}
                 <div className="mt-5 pt-3 border-t border-white/[0.06] flex items-center gap-2">
+                  {table.foodSummary?.count > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setOrdersModalTable(table)}
+                      className="text-xs font-bold border-amber-500/40 text-amber-300 hover:bg-amber-500/10 gap-1 shrink-0"
+                      title="Inspect table food items, GST & kitchen status"
+                    >
+                      <UtensilsCrossed className="w-3.5 h-3.5" />
+                      <span>Orders ({table.foodSummary.count})</span>
+                    </Button>
+                  )}
+
                   {isAvailable && (
                     <Button
                       size="sm"
@@ -854,14 +933,37 @@ export default function ReceptionBoardPage() {
             </DialogHeader>
 
             <form onSubmit={handleMarkPaid} className="space-y-4 mt-2">
-              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-center space-y-1">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-center space-y-2">
                 <span className="text-xs text-slate-400">Total Invoice Amount</span>
                 <div className="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-yellow-500 font-mono">
                   {formatPaise(activePaymentInvoice.totalPaise)}
                 </div>
-                <span className="text-[11px] text-slate-500 block font-mono">
-                  Invoice #{activePaymentInvoice.invoiceNo} (Includes {activePaymentInvoice.gstRate || 18}% GST)
-                </span>
+                {(activePaymentInvoice.foodSubtotalPaise || 0) > 0 ? (
+                  <div className="mt-2 pt-2 border-t border-white/[0.08] text-[11px] font-mono space-y-1 text-left">
+                    <div className="flex justify-between text-slate-300">
+                      <span>Gaming + {activePaymentInvoice.gstRate || 18}% GST</span>
+                      <span>
+                        {formatPaise(
+                          (activePaymentInvoice.gamingSubtotalPaise ?? activePaymentInvoice.subtotalPaise) +
+                            (activePaymentInvoice.gamingGstPaise ?? activePaymentInvoice.gstPaise)
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-amber-300">
+                      <span>Food + Item Taxes</span>
+                      <span>
+                        {formatPaise(
+                          (activePaymentInvoice.foodSubtotalPaise || 0) +
+                            (activePaymentInvoice.foodGstPaise || 0)
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-[11px] text-slate-500 block font-mono">
+                    Invoice #{activePaymentInvoice.invoiceNo} (Includes {activePaymentInvoice.gstRate || 18}% GST)
+                  </span>
+                )}
               </div>
 
               {/* Dynamic UPI QR Code on Reception Desk Modal */}
@@ -941,6 +1043,106 @@ export default function ReceptionBoardPage() {
                   : `Confirm ${formatPaise(activePaymentInvoice.totalPaise)} Paid`}
               </Button>
             </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* MODAL 3: Table Ordered Food Items Inspector */}
+      {ordersModalTable && (
+        <Dialog open={!!ordersModalTable} onOpenChange={(o) => !o && setOrdersModalTable(null)}>
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <UtensilsCrossed className="w-5 h-5 text-amber-400" />
+                {ordersModalTable.name} — Ordered Food &amp; Cafe Items
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-4 text-xs mt-2">
+              {(ordersModalTable.foodOrders || []).map((ord: any) => (
+                <div
+                  key={ord.id}
+                  className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-amber-300">{ord.kotNo}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white/[0.08] text-slate-200">
+                      {ord.status}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
+                    {(ord.items || []).map((it: any) => (
+                      <div key={it.id} className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold text-white">
+                            {it.qty}x {it.itemName}
+                          </span>
+                          <span className="text-[10px] text-slate-400 ml-2 font-mono">
+                            @{formatPaise(it.unitPricePaise)} + {it.gstRate}% GST ({formatPaise(it.lineTaxPaise)})
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-slate-200">
+                          {formatPaise(it.lineTotalPaise)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-between pt-2 border-t border-white/[0.06] font-mono text-[11px] text-slate-400">
+                    <span>Sub: {formatPaise(ord.subtotalPaise)} • Tax: {formatPaise(ord.taxPaise)}</span>
+                    <span className="text-amber-300 font-bold">Total: {formatPaise(ord.totalPaise)}</span>
+                  </div>
+                </div>
+              ))}
+
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1 font-mono">
+                <div className="flex justify-between text-slate-300">
+                  <span>Cafe Subtotal</span>
+                  <span>{formatPaise(ordersModalTable.foodSummary?.subtotalPaise || 0)}</span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Individual Item GST Taxes</span>
+                  <span>{formatPaise(ordersModalTable.foodSummary?.taxPaise || 0)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold text-amber-300 pt-1 border-t border-amber-500/20">
+                  <span>Combined Cafe Total</span>
+                  <span>{formatPaise(ordersModalTable.foodSummary?.totalPaise || 0)}</span>
+                </div>
+              </div>
+
+              {ordersModalTable.status === "available" && (
+                <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.1] space-y-3">
+                  <p className="text-[11px] text-slate-300">
+                    No active game session on this table yet. You can settle these cafe orders standalone now, or they will merge automatically if the guest starts a game.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["upi", "cash", "card"] as const).map((m) => (
+                      <Button
+                        key={m}
+                        type="button"
+                        size="sm"
+                        variant={standaloneMethod === m ? "default" : "outline"}
+                        onClick={() => setStandaloneMethod(m)}
+                        className="text-xs uppercase font-bold"
+                      >
+                        {m}
+                      </Button>
+                    ))}
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={settlingFood}
+                    onClick={() => handleSettleStandaloneFood(ordersModalTable.id)}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 font-bold"
+                  >
+                    {settlingFood
+                      ? "Generating Food Invoice..."
+                      : `Settle Food Bill (${formatPaise(ordersModalTable.foodSummary?.totalPaise || 0)})`}
+                  </Button>
+                </div>
+              )}
+            </div>
           </DialogContent>
         </Dialog>
       )}

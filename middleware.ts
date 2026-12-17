@@ -13,6 +13,7 @@ export async function middleware(request: NextRequest) {
   // Paths requiring staff authentication
   const isProtectedPath =
     pathname.startsWith("/reception") ||
+    pathname.startsWith("/kitchen") ||
     pathname.startsWith("/owner") ||
     pathname.startsWith("/platform");
 
@@ -41,6 +42,14 @@ export async function middleware(request: NextRequest) {
 
     if (pathname.startsWith("/owner")) {
       if (role !== "super_admin" && role !== "owner" && role !== "manager") {
+        return NextResponse.redirect(
+          new URL(role === "kitchen" ? "/kitchen" : "/reception", request.url)
+        );
+      }
+    }
+
+    if (pathname.startsWith("/kitchen")) {
+      if (role !== "super_admin" && role !== "owner" && role !== "manager" && role !== "kitchen") {
         return NextResponse.redirect(new URL("/reception", request.url));
       }
     }
@@ -58,6 +67,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/reception/:path*",
+    "/kitchen/:path*",
     "/owner/:path*",
     "/platform/:path*",
   ],

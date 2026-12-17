@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import {
   db,
   alerts,
@@ -7,6 +7,9 @@ import {
   bookings,
   customers,
   devices,
+  foodItems,
+  foodOrderItems,
+  foodOrders,
   invoices,
   memberships,
   outlets,
@@ -23,6 +26,13 @@ import {
 import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
 import { formatPaise } from "@/lib/utils";
 import { computeCharge, DEFAULT_PRICING_PLANS, PricingPlanConfig } from "@/lib/domain/pricing";
+import {
+  computeCombinedSessionInvoice,
+  computeFoodLineItem,
+  computeFoodOrderTotals,
+  FoodOrderStatus,
+  validateFoodStatusTransition,
+} from "@/lib/domain/food";
 import { validateSessionTransition, SessionState } from "@/lib/domain/session-machine";
 import { getWhatsAppProvider } from "@/lib/providers/whatsapp";
 import { env } from "@/lib/validation/env";
@@ -119,6 +129,11 @@ export interface ScopedInvoiceDTO {
   subtotalPaise: number;
   gstRate: number;
   gstPaise: number;
+  gamingSubtotalPaise: number;
+  gamingGstPaise: number;
+  foodSubtotalPaise: number;
+  foodGstPaise: number;
+  foodOrderIds: string[];
   discountPaise: number;
   totalPaise: number;
   status: "draft" | "issued" | "paid" | "void";
@@ -127,6 +142,58 @@ export interface ScopedInvoiceDTO {
   issuedAt: string;
   paidAt: string | null;
   createdAt: string;
+}
+
+export interface FoodItemDTO {
+  id: string;
+  tenantId: string;
+  name: string;
+  category: string;
+  pricePaise: number;
+  gstRate: number;
+  isVeg: boolean;
+  inStock: boolean;
+  prepMinutes: number;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FoodOrderItemDTO {
+  id: string;
+  orderId: string;
+  foodItemId: string | null;
+  itemName: string;
+  qty: number;
+  unitPricePaise: number;
+  gstRate: number;
+  lineSubtotalPaise: number;
+  lineTaxPaise: number;
+  lineTotalPaise: number;
+}
+
+export interface FoodOrderDTO {
+  id: string;
+  tenantId: string;
+  outletId: string;
+  resourceId: string;
+  resourceName?: string;
+  sessionId: string | null;
+  customerId: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  invoiceId: string | null;
+  kotNo: string;
+  status: FoodOrderStatus;
+  subtotalPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  notes: string | null;
+  cancelReason: string | null;
+  placedBy: string;
+  createdAt: string;
+  updatedAt: string;
+  items: FoodOrderItemDTO[];
 }
 
 /**
@@ -761,6 +828,21 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           createdAt: now,
         });
 
+        // Auto-attach any open pre-game food orders placed on this table by this customer
+        await db
+          .update(foodOrders)
+          .set({ sessionId, updatedAt: now })
+          .where(
+            and(
+              eq(foodOrders.tenantId, tenantId),
+              eq(foodOrders.resourceId, resource.id),
+              eq(foodOrders.customerId, customer.id),
+              isNull(foodOrders.sessionId),
+              isNull(foodOrders.invoiceId),
+              ne(foodOrders.status, "cancelled")
+            )
+          );
+
         const startReason =
           params.startedBy === "staff"
             ? `Manual start: ${params.notes || "Walk-in"}`
@@ -1054,9 +1136,29 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       const tenant = await this.getTenant();
       const gstRate = tenant?.gstRate ?? 18;
       const prefix = tenant?.invoicePrefix || "PS07";
-      const subtotalPaise = charge.subtotalPaise;
-      const gstPaise = Math.round(subtotalPaise * (gstRate / 100));
-      const totalPaise = subtotalPaise + gstPaise;
+
+      // Collect non-cancelled food orders linked to this session (or open pre-game orders for same table & customer)
+      const linkedOrders = await db
+        .select()
+        .from(foodOrders)
+        .where(
+          and(
+            eq(foodOrders.tenantId, tenantId),
+            ne(foodOrders.status, "cancelled"),
+            isNull(foodOrders.invoiceId),
+            sql`(${foodOrders.sessionId} = ${session.id} OR (${foodOrders.sessionId} IS NULL AND ${foodOrders.resourceId} = ${resource.id} AND ${foodOrders.customerId} = ${session.customerId}))`
+          )
+        );
+
+      const combined = computeCombinedSessionInvoice({
+        gamingSubtotalPaise: charge.subtotalPaise,
+        gamingGstRate: gstRate,
+        foodOrders: linkedOrders,
+      });
+
+      const subtotalPaise = combined.subtotalPaise;
+      const gstPaise = combined.gstPaise;
+      const totalPaise = combined.totalPaise;
 
       const [{ count }] = await db
         .select({ count: sql<number>`count(*)::int` })
@@ -1123,6 +1225,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
               subtotalPaise,
               gstRate,
               gstPaise,
+              gamingSubtotalPaise: combined.gamingSubtotalPaise,
+              gamingGstPaise: combined.gamingGstPaise,
+              foodSubtotalPaise: combined.foodSubtotalPaise,
+              foodGstPaise: combined.foodGstPaise,
+              foodOrderIds: combined.foodOrderIds,
               discountPaise: 0,
               totalPaise,
               status: totalPaise === 0 ? "paid" : "issued",
@@ -1136,6 +1243,18 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           } catch (err: any) {
             if (attempt === 4) throw err;
           }
+        }
+
+        if (combined.foodOrderIds.length > 0) {
+          await db
+            .update(foodOrders)
+            .set({ invoiceId, sessionId: session.id, updatedAt: now })
+            .where(
+              and(
+                eq(foodOrders.tenantId, tenantId),
+                inArray(foodOrders.id, combined.foodOrderIds)
+              )
+            );
         }
 
         // Atomic increment of membership minutes used (only after invoice created!)
@@ -1404,6 +1523,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           subtotalPaise: invoices.subtotalPaise,
           gstRate: invoices.gstRate,
           gstPaise: invoices.gstPaise,
+          gamingSubtotalPaise: invoices.gamingSubtotalPaise,
+          gamingGstPaise: invoices.gamingGstPaise,
+          foodSubtotalPaise: invoices.foodSubtotalPaise,
+          foodGstPaise: invoices.foodGstPaise,
+          foodOrderIds: invoices.foodOrderIds,
           discountPaise: invoices.discountPaise,
           totalPaise: invoices.totalPaise,
           status: invoices.status,
@@ -1431,6 +1555,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         subtotalPaise: inv.subtotalPaise,
         gstRate: inv.gstRate,
         gstPaise: inv.gstPaise,
+        gamingSubtotalPaise: inv.gamingSubtotalPaise || inv.subtotalPaise,
+        gamingGstPaise: inv.gamingGstPaise || inv.gstPaise,
+        foodSubtotalPaise: inv.foodSubtotalPaise || 0,
+        foodGstPaise: inv.foodGstPaise || 0,
+        foodOrderIds: inv.foodOrderIds || [],
         discountPaise: inv.discountPaise,
         totalPaise: inv.totalPaise,
         status: inv.status as ScopedInvoiceDTO["status"],
@@ -1456,6 +1585,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           subtotalPaise: invoices.subtotalPaise,
           gstRate: invoices.gstRate,
           gstPaise: invoices.gstPaise,
+          gamingSubtotalPaise: invoices.gamingSubtotalPaise,
+          gamingGstPaise: invoices.gamingGstPaise,
+          foodSubtotalPaise: invoices.foodSubtotalPaise,
+          foodGstPaise: invoices.foodGstPaise,
+          foodOrderIds: invoices.foodOrderIds,
           discountPaise: invoices.discountPaise,
           totalPaise: invoices.totalPaise,
           status: invoices.status,
@@ -1489,6 +1623,11 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         subtotalPaise: inv.subtotalPaise,
         gstRate: inv.gstRate,
         gstPaise: inv.gstPaise,
+        gamingSubtotalPaise: inv.gamingSubtotalPaise || inv.subtotalPaise,
+        gamingGstPaise: inv.gamingGstPaise || inv.gstPaise,
+        foodSubtotalPaise: inv.foodSubtotalPaise || 0,
+        foodGstPaise: inv.foodGstPaise || 0,
+        foodOrderIds: inv.foodOrderIds || [],
         discountPaise: inv.discountPaise,
         totalPaise: inv.totalPaise,
         status: inv.status as ScopedInvoiceDTO["status"],
@@ -1739,6 +1878,539 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         slotStart: b.slotStart.toISOString(),
         createdAt: b.createdAt.toISOString(),
       }));
+    },
+
+    // --------------------------------------------------------
+    // 7. Food Menu & Kitchen Orders (KOT)
+    // --------------------------------------------------------
+    async getFoodMenu(onlyInStock = false): Promise<FoodItemDTO[]> {
+      const conditions = [eq(foodItems.tenantId, tenantId)];
+      if (onlyInStock) {
+        conditions.push(eq(foodItems.inStock, true));
+      }
+      const rows = await db
+        .select()
+        .from(foodItems)
+        .where(and(...conditions))
+        .orderBy(foodItems.category, foodItems.name);
+
+      return rows.map((r) => ({
+        ...r,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      }));
+    },
+
+    async createFoodItem(params: {
+      name: string;
+      category: string;
+      pricePaise: number;
+      gstRate: number;
+      isVeg?: boolean;
+      inStock?: boolean;
+      prepMinutes?: number;
+      description?: string;
+    }): Promise<FoodItemDTO> {
+      const now = new Date();
+      const [inserted] = await db
+        .insert(foodItems)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId,
+          name: params.name.trim(),
+          category: params.category.trim() || "Snacks",
+          pricePaise: Math.max(100, Math.round(params.pricePaise)),
+          gstRate: Math.max(0, Math.min(28, Math.round(params.gstRate))),
+          isVeg: params.isVeg ?? true,
+          inStock: params.inStock ?? true,
+          prepMinutes: Math.max(1, Math.round(params.prepMinutes ?? 8)),
+          description: params.description?.trim() || null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      return {
+        ...inserted,
+        createdAt: inserted.createdAt.toISOString(),
+        updatedAt: inserted.updatedAt.toISOString(),
+      };
+    },
+
+    async updateFoodItem(
+      id: string,
+      patch: Partial<{
+        name: string;
+        category: string;
+        pricePaise: number;
+        gstRate: number;
+        isVeg: boolean;
+        inStock: boolean;
+        prepMinutes: number;
+        description: string | null;
+      }>
+    ): Promise<FoodItemDTO | null> {
+      const updates: Record<string, any> = { updatedAt: new Date() };
+      if (patch.name !== undefined) updates.name = patch.name.trim();
+      if (patch.category !== undefined) updates.category = patch.category.trim();
+      if (patch.pricePaise !== undefined) updates.pricePaise = Math.max(100, Math.round(patch.pricePaise));
+      if (patch.gstRate !== undefined) updates.gstRate = Math.max(0, Math.min(28, Math.round(patch.gstRate)));
+      if (patch.isVeg !== undefined) updates.isVeg = patch.isVeg;
+      if (patch.inStock !== undefined) updates.inStock = patch.inStock;
+      if (patch.prepMinutes !== undefined) updates.prepMinutes = Math.max(1, Math.round(patch.prepMinutes));
+      if (patch.description !== undefined) updates.description = patch.description;
+
+      const [updated] = await db
+        .update(foodItems)
+        .set(updates)
+        .where(and(eq(foodItems.tenantId, tenantId), eq(foodItems.id, id)))
+        .returning();
+
+      if (!updated) return null;
+      return {
+        ...updated,
+        createdAt: updated.createdAt.toISOString(),
+        updatedAt: updated.updatedAt.toISOString(),
+      };
+    },
+
+    async deleteFoodItem(id: string): Promise<{ deleted: boolean; deactivated?: boolean }> {
+      const [used] = await db
+        .select({ id: foodOrderItems.id })
+        .from(foodOrderItems)
+        .where(eq(foodOrderItems.foodItemId, id))
+        .limit(1);
+
+      if (used) {
+        await db
+          .update(foodItems)
+          .set({ inStock: false, updatedAt: new Date() })
+          .where(and(eq(foodItems.tenantId, tenantId), eq(foodItems.id, id)));
+        return { deleted: false, deactivated: true };
+      }
+
+      const deleted = await db
+        .delete(foodItems)
+        .where(and(eq(foodItems.tenantId, tenantId), eq(foodItems.id, id)))
+        .returning({ id: foodItems.id });
+
+      return { deleted: deleted.length > 0 };
+    },
+
+    async getFoodOrders(options?: {
+      resourceId?: string;
+      sessionId?: string;
+      activeOnly?: boolean;
+      unbilledOnly?: boolean;
+      limit?: number;
+    }): Promise<FoodOrderDTO[]> {
+      const conditions = [eq(foodOrders.tenantId, tenantId)];
+      if (options?.resourceId) conditions.push(eq(foodOrders.resourceId, options.resourceId));
+      if (options?.sessionId) conditions.push(eq(foodOrders.sessionId, options.sessionId));
+      if (options?.activeOnly) {
+        conditions.push(inArray(foodOrders.status, ["placed", "preparing", "ready"]));
+      }
+      if (options?.unbilledOnly) {
+        conditions.push(isNull(foodOrders.invoiceId));
+        conditions.push(ne(foodOrders.status, "cancelled"));
+      }
+
+      const rows = await db
+        .select({
+          id: foodOrders.id,
+          tenantId: foodOrders.tenantId,
+          outletId: foodOrders.outletId,
+          resourceId: foodOrders.resourceId,
+          resourceName: resources.name,
+          sessionId: foodOrders.sessionId,
+          customerId: foodOrders.customerId,
+          customerName: customers.name,
+          customerPhone: customers.phone,
+          invoiceId: foodOrders.invoiceId,
+          kotNo: foodOrders.kotNo,
+          status: foodOrders.status,
+          subtotalPaise: foodOrders.subtotalPaise,
+          taxPaise: foodOrders.taxPaise,
+          totalPaise: foodOrders.totalPaise,
+          notes: foodOrders.notes,
+          cancelReason: foodOrders.cancelReason,
+          placedBy: foodOrders.placedBy,
+          createdAt: foodOrders.createdAt,
+          updatedAt: foodOrders.updatedAt,
+        })
+        .from(foodOrders)
+        .leftJoin(resources, eq(foodOrders.resourceId, resources.id))
+        .leftJoin(customers, eq(foodOrders.customerId, customers.id))
+        .where(and(...conditions))
+        .orderBy(desc(foodOrders.createdAt))
+        .limit(options?.limit || 120);
+
+      if (rows.length === 0) return [];
+
+      const orderIds = rows.map((r) => r.id);
+      const itemRows = await db
+        .select()
+        .from(foodOrderItems)
+        .where(inArray(foodOrderItems.orderId, orderIds));
+
+      const itemsByOrder = new Map<string, FoodOrderItemDTO[]>();
+      for (const item of itemRows) {
+        const list = itemsByOrder.get(item.orderId) || [];
+        list.push({
+          id: item.id,
+          orderId: item.orderId,
+          foodItemId: item.foodItemId,
+          itemName: item.itemName,
+          qty: item.qty,
+          unitPricePaise: item.unitPricePaise,
+          gstRate: item.gstRate,
+          lineSubtotalPaise: item.lineSubtotalPaise,
+          lineTaxPaise: item.lineTaxPaise,
+          lineTotalPaise: item.lineTotalPaise,
+        });
+        itemsByOrder.set(item.orderId, list);
+      }
+
+      return rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenantId,
+        outletId: r.outletId,
+        resourceId: r.resourceId,
+        resourceName: r.resourceName || "Table",
+        sessionId: r.sessionId,
+        customerId: r.customerId,
+        customerName: r.customerName || "Guest Gamer",
+        customerPhone: r.customerPhone || "",
+        invoiceId: r.invoiceId,
+        kotNo: r.kotNo,
+        status: r.status as FoodOrderStatus,
+        subtotalPaise: r.subtotalPaise,
+        taxPaise: r.taxPaise,
+        totalPaise: r.totalPaise,
+        notes: r.notes,
+        cancelReason: r.cancelReason,
+        placedBy: r.placedBy,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+        items: itemsByOrder.get(r.id) || [],
+      }));
+    },
+
+    async createFoodOrder(params: {
+      resourceId: string;
+      sessionId?: string | null;
+      customerId?: string | null;
+      customerPhone?: string | null;
+      vipCode?: string | null;
+      items: Array<{ foodItemId: string; qty: number }>;
+      notes?: string;
+      placedBy?: "kiosk" | "reception";
+    }): Promise<FoodOrderDTO> {
+      const tenant = await this.getTenant();
+      if (!tenant?.foodEnabled) {
+        throw new Error("Food & Beverage ordering is disabled for this studio");
+      }
+
+      const resource = await this.getResourceById(params.resourceId);
+      if (!resource) {
+        throw new Error("Table/station not found");
+      }
+
+      if (!params.items || params.items.length === 0) {
+        throw new Error("Please select at least 1 food item to order");
+      }
+
+      const requestedIds = Array.from(new Set(params.items.map((i) => i.foodItemId)));
+      const menuRows = await db
+        .select()
+        .from(foodItems)
+        .where(and(eq(foodItems.tenantId, tenantId), inArray(foodItems.id, requestedIds)));
+
+      const menuMap = new Map(menuRows.map((m) => [m.id, m]));
+      const computedLines = params.items.map((reqItem) => {
+        const menu = menuMap.get(reqItem.foodItemId);
+        if (!menu) {
+          throw new Error("One or more selected menu items no longer exist");
+        }
+        if (!menu.inStock) {
+          throw new Error(`'${menu.name}' is currently out of stock`);
+        }
+        return computeFoodLineItem({
+          foodItemId: menu.id,
+          itemName: menu.name,
+          qty: reqItem.qty,
+          unitPricePaise: menu.pricePaise,
+          gstRate: menu.gstRate,
+        });
+      });
+
+      const totals = computeFoodOrderTotals(computedLines);
+      const now = new Date();
+
+      // Resolve customer if not passed explicitly (supports pre-game kiosk orders by phone/VIP ID)
+      let resolvedCustomerId = params.customerId || null;
+      if (!resolvedCustomerId && params.sessionId) {
+        const sess = await this.getSessionById(params.sessionId);
+        if (sess) resolvedCustomerId = sess.customerId;
+      }
+      if (!resolvedCustomerId && params.vipCode) {
+        const cleanVip = params.vipCode.trim().toUpperCase();
+        const [mem] = await db
+          .select({ customerId: memberships.customerId })
+          .from(memberships)
+          .where(and(eq(memberships.tenantId, tenantId), eq(memberships.vipCode, cleanVip)))
+          .limit(1);
+        if (mem) resolvedCustomerId = mem.customerId;
+      }
+      if (!resolvedCustomerId && params.customerPhone) {
+        const normalizedPhone = params.customerPhone.replace(/\D/g, "").slice(-10);
+        if (normalizedPhone.length >= 10) {
+          const [existingCust] = await db
+            .select()
+            .from(customers)
+            .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone)))
+            .limit(1);
+          if (existingCust) {
+            resolvedCustomerId = existingCust.id;
+          } else {
+            const custId = crypto.randomUUID();
+            await db.insert(customers).values({
+              id: custId,
+              tenantId,
+              phone: normalizedPhone,
+              name: `Gamer ${normalizedPhone.slice(-4)}`,
+              totalSpentPaise: 0,
+              visits: 1,
+            });
+            resolvedCustomerId = custId;
+          }
+        }
+      }
+
+      const [{ count }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(foodOrders)
+        .where(eq(foodOrders.tenantId, tenantId));
+
+      const kotNo = `KOT-${String((count || 0) + 101).padStart(4, "0")}`;
+      const orderId = crypto.randomUUID();
+
+      await db.insert(foodOrders).values({
+        id: orderId,
+        tenantId,
+        outletId: resource.outletId,
+        resourceId: resource.id,
+        sessionId: params.sessionId || null,
+        customerId: resolvedCustomerId,
+        invoiceId: null,
+        kotNo,
+        status: "placed",
+        subtotalPaise: totals.subtotalPaise,
+        taxPaise: totals.taxPaise,
+        totalPaise: totals.totalPaise,
+        notes: params.notes?.trim() || null,
+        placedBy: params.placedBy || "kiosk",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(foodOrderItems).values(
+        computedLines.map((line) => ({
+          id: crypto.randomUUID(),
+          orderId,
+          foodItemId: line.foodItemId,
+          itemName: line.itemName,
+          qty: line.qty,
+          unitPricePaise: line.unitPricePaise,
+          gstRate: line.gstRate,
+          lineSubtotalPaise: line.lineSubtotalPaise,
+          lineTaxPaise: line.lineTaxPaise,
+          lineTotalPaise: line.lineTotalPaise,
+          createdAt: now,
+        }))
+      );
+
+      const list = await this.getFoodOrders({ resourceId: resource.id, limit: 20 });
+      const created = list.find((o) => o.id === orderId);
+      if (!created) throw new Error("Failed to read created food order");
+      return created;
+    },
+
+    async updateFoodOrderStatus(params: {
+      orderId: string;
+      status: FoodOrderStatus;
+      reason?: string;
+      actor: { id: string; name: string; role: string };
+    }): Promise<FoodOrderDTO> {
+      const [existing] = await db
+        .select()
+        .from(foodOrders)
+        .where(and(eq(foodOrders.tenantId, tenantId), eq(foodOrders.id, params.orderId)))
+        .limit(1);
+
+      if (!existing) {
+        throw new Error("Food order not found");
+      }
+
+      if (existing.invoiceId && params.status === "cancelled") {
+        throw new Error("Cannot cancel a food order that has already been billed on an invoice");
+      }
+
+      validateFoodStatusTransition(existing.status as FoodOrderStatus, params.status);
+
+      if (params.status === "cancelled" && (!params.reason || params.reason.trim().length < 3)) {
+        throw new Error("A cancellation reason (min 3 chars) is required");
+      }
+
+      const now = new Date();
+      await db
+        .update(foodOrders)
+        .set({
+          status: params.status,
+          cancelReason: params.status === "cancelled" ? params.reason?.trim() : existing.cancelReason,
+          updatedAt: now,
+        })
+        .where(and(eq(foodOrders.tenantId, tenantId), eq(foodOrders.id, existing.id)));
+
+      if (params.status === "cancelled") {
+        await db.insert(auditLog).values({
+          tenantId,
+          actorId: params.actor.id,
+          actorName: params.actor.name,
+          actorRole: params.actor.role,
+          action: "cancel_food_order",
+          entity: "food_order",
+          entityId: existing.id,
+          reason: `Cancelled ${existing.kotNo}: ${params.reason?.trim()}`,
+          createdAt: now,
+        });
+      }
+
+      const list = await this.getFoodOrders({ resourceId: existing.resourceId, limit: 30 });
+      const updated = list.find((o) => o.id === existing.id);
+      if (!updated) throw new Error("Failed to read updated order");
+      return updated;
+    },
+
+    async settleStandaloneFoodOrders(params: {
+      resourceId: string;
+      method: "upi" | "cash" | "card";
+      receivedBy: string;
+      actorId?: string;
+      actorRole?: string;
+      providerRef?: string;
+      notes?: string;
+    }) {
+      const openOrders = await db
+        .select()
+        .from(foodOrders)
+        .where(
+          and(
+            eq(foodOrders.tenantId, tenantId),
+            eq(foodOrders.resourceId, params.resourceId),
+            isNull(foodOrders.sessionId),
+            isNull(foodOrders.invoiceId),
+            ne(foodOrders.status, "cancelled")
+          )
+        );
+
+      if (openOrders.length === 0) {
+        throw new Error("No open unbilled food orders found for this table");
+      }
+
+      const resource = await this.getResourceById(params.resourceId);
+      if (!resource) throw new Error("Table not found");
+
+      let customerId = openOrders.find((o) => o.customerId)?.customerId || null;
+      if (!customerId) {
+        const [fallbackCust] = await db
+          .select()
+          .from(customers)
+          .where(eq(customers.tenantId, tenantId))
+          .limit(1);
+        if (fallbackCust) {
+          customerId = fallbackCust.id;
+        } else {
+          const cid = crypto.randomUUID();
+          await db.insert(customers).values({
+            id: cid,
+            tenantId,
+            phone: "9999999999",
+            name: "Walk-in Cafe Guest",
+            totalSpentPaise: 0,
+            visits: 1,
+          });
+          customerId = cid;
+        }
+      }
+
+      const combined = computeCombinedSessionInvoice({
+        gamingSubtotalPaise: 0,
+        gamingGstRate: 0,
+        foodOrders: openOrders,
+      });
+
+      const tenant = await this.getTenant();
+      const prefix = tenant?.invoicePrefix || "PS07";
+      const now = new Date();
+      const [{ count }] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.tenantId, tenantId));
+
+      const invoiceId = crypto.randomUUID();
+      let invoiceNo = "";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const seq = (count || 0) + 1001 + attempt;
+        const candidate = `${prefix}-FD-${now.getFullYear()}-${String(seq).padStart(4, "0")}${
+          attempt > 0 ? `-${attempt}` : ""
+        }`;
+        try {
+          await db.insert(invoices).values({
+            id: invoiceId,
+            tenantId,
+            outletId: resource.outletId,
+            sessionId: null,
+            customerId,
+            invoiceNo: candidate,
+            subtotalPaise: combined.subtotalPaise,
+            gstRate: 0,
+            gstPaise: combined.gstPaise,
+            gamingSubtotalPaise: 0,
+            gamingGstPaise: 0,
+            foodSubtotalPaise: combined.foodSubtotalPaise,
+            foodGstPaise: combined.foodGstPaise,
+            foodOrderIds: combined.foodOrderIds,
+            discountPaise: 0,
+            totalPaise: combined.totalPaise,
+            status: "issued",
+            pdfUrl: `/api/invoices/${invoiceId}/pdf`,
+            issuedAt: now,
+            createdAt: now,
+          });
+          invoiceNo = candidate;
+          break;
+        } catch (err) {
+          if (attempt === 4) throw err;
+        }
+      }
+
+      await db
+        .update(foodOrders)
+        .set({ invoiceId, updatedAt: now })
+        .where(and(eq(foodOrders.tenantId, tenantId), inArray(foodOrders.id, combined.foodOrderIds)));
+
+      const settled = await this.markPaymentReceived({
+        invoiceId,
+        method: params.method,
+        receivedBy: params.receivedBy,
+        actorId: params.actorId,
+        actorRole: params.actorRole,
+        providerRef: params.providerRef,
+        notes: params.notes || `Food-only settlement (${combined.foodOrderIds.length} KOT)`,
+      });
+
+      return { ...settled, invoiceNo };
     },
   };
 }

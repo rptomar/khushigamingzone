@@ -15,10 +15,11 @@ interface AuthUser {
   tenantId?: string;
 }
 
-const PANEL_ALLOWED_ROLES: Record<"reception" | "owner" | "platform", string[]> = {
+const PANEL_ALLOWED_ROLES: Record<"reception" | "owner" | "platform" | "kitchen", string[]> = {
   reception: ["super_admin", "owner", "manager", "receptionist"],
   owner: ["super_admin", "owner", "manager"],
   platform: ["super_admin", "reseller"],
+  kitchen: ["super_admin", "owner", "manager", "kitchen"],
 };
 
 const ROLE_HOME: Record<string, { label: string; href: string }> = {
@@ -27,6 +28,7 @@ const ROLE_HOME: Record<string, { label: string; href: string }> = {
   owner: { label: "Owner Hub", href: "/owner" },
   manager: { label: "Owner Hub", href: "/owner" },
   receptionist: { label: "Reception Desk", href: "/reception" },
+  kitchen: { label: "Kitchen KDS", href: "/kitchen" },
 };
 
 export function broadcastAuthChange() {
@@ -45,7 +47,7 @@ export function SessionGuardBar({
   expectedPanel,
   showLogout = true,
 }: {
-  expectedPanel: "reception" | "owner" | "platform";
+  expectedPanel: "reception" | "owner" | "platform" | "kitchen";
   showLogout?: boolean;
 }) {
   const router = useRouter();

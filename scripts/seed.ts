@@ -31,6 +31,7 @@ async function runSeed() {
   const ownerHash = await bcrypt.hash("owner123", 10);
   const managerHash = await bcrypt.hash("manager123", 10);
   const receptionHash = await bcrypt.hash("reception123", 10);
+  const kitchenHash = await bcrypt.hash("kitchen123", 10);
 
   // 1. Reseller HQ
   console.log("Creating Reseller HQ...");
@@ -98,6 +99,7 @@ async function runSeed() {
         gstin: "07AAACK1234F1Z8",
         gstRate: 18,
         invoicePrefix: "PS07",
+        foodEnabled: true,
         planId: "plan-saas-enterprise",
         status: "active",
       },
@@ -291,6 +293,17 @@ async function runSeed() {
         phone: "9876543212",
         passwordHash: receptionHash,
         role: "receptionist",
+        active: true,
+      },
+      {
+        id: "usr-kitchen-1",
+        tenantId: "tenant-kgz-001",
+        outletIds: ["outlet-kgz-mall-001"],
+        name: "Arjun Kitchen Chef",
+        email: "kitchen@ps07gaming.com",
+        phone: "9876543213",
+        passwordHash: kitchenHash,
+        role: "kitchen",
         active: true,
       },
       // Reseller tenant owners (for /platform directory)
@@ -779,6 +792,109 @@ async function runSeed() {
         entityId: "tenant-kgz-001",
         reason: "Neon PostgreSQL production database seeded for Ps07 Gaming Arena",
         createdAt: now,
+      },
+    ])
+    .onConflictDoNothing();
+
+  console.log("Creating Lounge Cafe Food Menu...");
+  await db
+    .insert(schema.foodItems)
+    .values([
+      {
+        id: "food-item-1",
+        tenantId: "tenant-kgz-001",
+        name: "Red Bull Energy Drink (250ml)",
+        category: "Beverages",
+        pricePaise: 14000,
+        gstRate: 18,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 2,
+        description: "Chilled sugar-free or classic energy can served with ice",
+      },
+      {
+        id: "food-item-2",
+        tenantId: "tenant-kgz-001",
+        name: "Classic Cold Coffee",
+        category: "Beverages",
+        pricePaise: 12000,
+        gstRate: 5,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 5,
+        description: "Creamy house-brewed iced coffee topped with cocoa",
+      },
+      {
+        id: "food-item-3",
+        tenantId: "tenant-kgz-001",
+        name: "Peri-Peri Loaded Fries",
+        category: "Snacks",
+        pricePaise: 16000,
+        gstRate: 5,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 8,
+        description: "Crispy golden fries tossed in smoky peri-peri spice + cheese dip",
+      },
+      {
+        id: "food-item-4",
+        tenantId: "tenant-kgz-001",
+        name: "Double Cheese Club Sandwich",
+        category: "Snacks",
+        pricePaise: 21000,
+        gstRate: 5,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 10,
+        description: "Triple-layered grilled veg club with cheddar & herb mayo",
+      },
+      {
+        id: "food-item-5",
+        tenantId: "tenant-kgz-001",
+        name: "Chicken Crispy Burger",
+        category: "Meals",
+        pricePaise: 24000,
+        gstRate: 5,
+        isVeg: false,
+        inStock: true,
+        prepMinutes: 12,
+        description: "Juicy crunchy fillet with jalapeno slaw in brioche bun",
+      },
+      {
+        id: "food-item-6",
+        tenantId: "tenant-kgz-001",
+        name: "Paneer Tikka Pizza (8-inch)",
+        category: "Meals",
+        pricePaise: 29000,
+        gstRate: 5,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 14,
+        description: "Thin-crust stone-baked pizza with smoky paneer & mozzarella",
+      },
+      {
+        id: "food-item-7",
+        tenantId: "tenant-kgz-001",
+        name: "Mint Mojito Pitcher",
+        category: "Beverages",
+        pricePaise: 18000,
+        gstRate: 5,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 4,
+        description: "Fresh crushed mint, lime & sparkling fizz — table share size",
+      },
+      {
+        id: "food-item-8",
+        tenantId: "tenant-kgz-001",
+        name: "Snooker Duo Combo (2 Cokes + Nachos)",
+        category: "Combos",
+        pricePaise: 26000,
+        gstRate: 12,
+        isVeg: true,
+        inStock: true,
+        prepMinutes: 6,
+        description: "Loaded salsa nachos paired with two chilled cola cans",
       },
     ])
     .onConflictDoNothing();

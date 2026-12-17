@@ -193,21 +193,21 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     height: 24,
     color: rgb(0.118, 0.133, 0.208),
   });
-  page.drawText("GAME SESSION DESCRIPTION", {
+  page.drawText("ITEM / GAME DESCRIPTION", {
     x: margin + 12,
     y: y - 15,
     size: 8,
     font: fontBold,
     color: rgb(0.58, 0.639, 0.722),
   });
-  page.drawText("PLAN RATE", {
+  page.drawText("RATE / QTY", {
     x: margin + 250,
     y: y - 15,
     size: 8,
     font: fontBold,
     color: rgb(0.58, 0.639, 0.722),
   });
-  page.drawText("DURATION", {
+  page.drawText("TAX / TIME", {
     x: margin + 370,
     y: y - 15,
     size: 8,
@@ -216,50 +216,114 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   });
   rightDraw("AMOUNT (INR)", y - 15, 8, fontBold, rgb(0.58, 0.639, 0.722));
 
+  const gamingSub =
+    data.gamingSubtotalPaise !== undefined ? data.gamingSubtotalPaise : data.subtotalPaise;
+  const gamingGst =
+    data.gamingGstPaise !== undefined ? data.gamingGstPaise : data.gstPaise;
+  const foodSub = data.foodSubtotalPaise || 0;
+  const foodGst = data.foodGstPaise || 0;
+  const foodLines = data.foodItems || [];
+  const hasGamingRow = gamingSub > 0 || foodLines.length === 0;
+
   y -= 24;
-  page.drawRectangle({
-    x: margin,
-    y: y - 44,
-    width: contentWidth,
-    height: 44,
-    color: rgb(0.075, 0.082, 0.133),
-    borderWidth: 1,
-    borderColor: rgb(0.137, 0.149, 0.212),
-  });
-  page.drawText(safePdfText(`${data.tableName} - ${data.planName}`).slice(0, 40), {
-    x: margin + 12,
-    y: y - 17,
-    size: 9.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText(safePdfText(`Session ${data.startedAt} to ${data.endedAt}`), {
-    x: margin + 12,
-    y: y - 31,
-    size: 8,
-    font: fontRegular,
-    color: rgb(0.58, 0.639, 0.722),
-  });
-  page.drawText(safePdfText(data.rateDescription).slice(0, 26), {
-    x: margin + 250,
-    y: y - 22,
-    size: 8,
-    font: fontRegular,
-    color: rgb(0.58, 0.639, 0.722),
-  });
-  page.drawText(safePdfText(formattedDuration), {
-    x: margin + 370,
-    y: y - 22,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.85, 0.9, 0.95),
-  });
-  rightDraw(`Rs. ${paiseToRupeesFormatted(data.subtotalPaise)}`, y - 22, 10, fontBold, rgb(1, 1, 1));
+  if (hasGamingRow) {
+    page.drawRectangle({
+      x: margin,
+      y: y - 44,
+      width: contentWidth,
+      height: 44,
+      color: rgb(0.075, 0.082, 0.133),
+      borderWidth: 1,
+      borderColor: rgb(0.137, 0.149, 0.212),
+    });
+    page.drawText(safePdfText(`${data.tableName} - ${data.planName}`).slice(0, 40), {
+      x: margin + 12,
+      y: y - 17,
+      size: 9.5,
+      font: fontBold,
+      color: rgb(1, 1, 1),
+    });
+    page.drawText(safePdfText(`Session ${data.startedAt} to ${data.endedAt}`), {
+      x: margin + 12,
+      y: y - 31,
+      size: 8,
+      font: fontRegular,
+      color: rgb(0.58, 0.639, 0.722),
+    });
+    page.drawText(safePdfText(data.rateDescription).slice(0, 26), {
+      x: margin + 250,
+      y: y - 22,
+      size: 8,
+      font: fontRegular,
+      color: rgb(0.58, 0.639, 0.722),
+    });
+    page.drawText(
+      safePdfText(`${formattedDuration} (${data.gamingGstRate ?? 18}% GST)`),
+      {
+        x: margin + 370,
+        y: y - 22,
+        size: 8,
+        font: fontRegular,
+        color: rgb(0.85, 0.9, 0.95),
+      }
+    );
+    rightDraw(`Rs. ${paiseToRupeesFormatted(gamingSub)}`, y - 22, 10, fontBold, rgb(1, 1, 1));
+    y -= 44;
+  }
+
+  for (const food of foodLines.slice(0, 8)) {
+    if (y < 180) break;
+    page.drawRectangle({
+      x: margin,
+      y: y - 28,
+      width: contentWidth,
+      height: 28,
+      color: rgb(0.068, 0.075, 0.12),
+      borderWidth: 1,
+      borderColor: rgb(0.137, 0.149, 0.212),
+    });
+    page.drawText(safePdfText(`[CAFE ${food.kotNo}] ${food.itemName}`).slice(0, 42), {
+      x: margin + 12,
+      y: y - 18,
+      size: 8.5,
+      font: fontBold,
+      color: rgb(0.95, 0.85, 0.55),
+    });
+    page.drawText(
+      safePdfText(`${food.qty} x Rs. ${paiseToRupeesFormatted(food.unitPricePaise)}`),
+      {
+        x: margin + 250,
+        y: y - 18,
+        size: 8,
+        font: fontRegular,
+        color: rgb(0.58, 0.639, 0.722),
+      }
+    );
+    page.drawText(
+      safePdfText(`GST ${food.gstRate}% (+Rs. ${paiseToRupeesFormatted(food.lineTaxPaise)})`),
+      {
+        x: margin + 370,
+        y: y - 18,
+        size: 7.5,
+        font: fontRegular,
+        color: rgb(0.75, 0.85, 0.92),
+      }
+    );
+    rightDraw(
+      `Rs. ${paiseToRupeesFormatted(food.lineSubtotalPaise)}`,
+      y - 18,
+      9,
+      fontBold,
+      rgb(1, 1, 1)
+    );
+    y -= 28;
+  }
 
   // Totals Summary Box
-  y -= 68;
-  const totalBoxW = 235;
-  const totalBoxH = 98;
+  y -= 18;
+  const hasFoodTotals = foodSub > 0 || foodGst > 0;
+  const totalBoxW = 260;
+  const totalBoxH = hasFoodTotals ? 132 : 98;
   const totalBoxX = width - margin - totalBoxW;
   page.drawRectangle({
     x: totalBoxX,
@@ -275,30 +339,45 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     page.drawText(safePdfText(label), {
       x: totalBoxX + 12,
       y: rowY,
-      size: isGrand ? 11 : 9,
+      size: isGrand ? 11 : 8.5,
       font: isGrand ? fontBold : fontRegular,
       color: isGrand ? rgb(1, 1, 1) : rgb(0.58, 0.639, 0.722),
     });
-    const vw = (isGrand ? fontBold : fontRegular).widthOfTextAtSize(safePdfText(val), isGrand ? 13 : 9);
+    const vw = (isGrand ? fontBold : fontRegular).widthOfTextAtSize(safePdfText(val), isGrand ? 13 : 8.5);
     page.drawText(safePdfText(val), {
       x: totalBoxX + totalBoxW - 12 - vw,
       y: rowY,
-      size: isGrand ? 13 : 9,
+      size: isGrand ? 13 : 8.5,
       font: isGrand ? fontBold : fontRegular,
       color: isGrand ? rgb(0.063, 0.725, 0.506) : rgb(0.945, 0.961, 0.976),
     });
   };
 
-  drawTotalLine("Subtotal", `Rs. ${paiseToRupeesFormatted(data.subtotalPaise)}`, y - 20);
-  drawTotalLine("CGST (9%)", `Rs. ${paiseToRupeesFormatted(Math.round(data.gstPaise / 2))}`, y - 37);
-  drawTotalLine("SGST (9%)", `Rs. ${paiseToRupeesFormatted(Math.round(data.gstPaise / 2))}`, y - 54);
-  page.drawLine({
-    start: { x: totalBoxX + 12, y: y - 64 },
-    end: { x: totalBoxX + totalBoxW - 12, y: y - 64 },
-    thickness: 1,
-    color: rgb(0.165, 0.176, 0.239),
-  });
-  drawTotalLine("Grand Total", `Rs. ${paiseToRupeesFormatted(data.totalPaise)}`, y - 83, true);
+  if (hasFoodTotals) {
+    drawTotalLine("Gaming Charge", `Rs. ${paiseToRupeesFormatted(gamingSub)}`, y - 18);
+    drawTotalLine(`Gaming GST (${data.gamingGstRate ?? 18}%)`, `Rs. ${paiseToRupeesFormatted(gamingGst)}`, y - 35);
+    drawTotalLine("Cafe & Food Subtotal", `Rs. ${paiseToRupeesFormatted(foodSub)}`, y - 52);
+    drawTotalLine("Cafe & Food Item Taxes", `Rs. ${paiseToRupeesFormatted(foodGst)}`, y - 69);
+    drawTotalLine("Combined Subtotal + Tax", `Rs. ${paiseToRupeesFormatted(data.subtotalPaise + data.gstPaise)}`, y - 86);
+    page.drawLine({
+      start: { x: totalBoxX + 12, y: y - 96 },
+      end: { x: totalBoxX + totalBoxW - 12, y: y - 96 },
+      thickness: 1,
+      color: rgb(0.165, 0.176, 0.239),
+    });
+    drawTotalLine("Grand Total", `Rs. ${paiseToRupeesFormatted(data.totalPaise)}`, y - 116, true);
+  } else {
+    drawTotalLine("Subtotal", `Rs. ${paiseToRupeesFormatted(data.subtotalPaise)}`, y - 20);
+    drawTotalLine("CGST (9%)", `Rs. ${paiseToRupeesFormatted(Math.round(data.gstPaise / 2))}`, y - 37);
+    drawTotalLine("SGST (9%)", `Rs. ${paiseToRupeesFormatted(Math.round(data.gstPaise / 2))}`, y - 54);
+    page.drawLine({
+      start: { x: totalBoxX + 12, y: y - 64 },
+      end: { x: totalBoxX + totalBoxW - 12, y: y - 64 },
+      thickness: 1,
+      color: rgb(0.165, 0.176, 0.239),
+    });
+    drawTotalLine("Grand Total", `Rs. ${paiseToRupeesFormatted(data.totalPaise)}`, y - 83, true);
+  }
 
   // Footer
   const footerY = 56;

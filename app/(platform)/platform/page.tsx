@@ -24,6 +24,7 @@ import {
   Crown,
   AlertTriangle,
   MapPin,
+  UtensilsCrossed,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,7 @@ export default function PlatformResellerPage() {
   const [selectedPlan, setSelectedPlan] = useState("Professional");
   const [ownerEmail, setOwnerEmail] = useState("");
   const [ownerPhone, setOwnerPhone] = useState("");
+  const [foodEnabled, setFoodEnabled] = useState(true);
 
   const { data, isLoading, mutate } = useLive<any>("/api/platform/tenants", {
     refreshInterval: 5000,
@@ -99,6 +101,33 @@ export default function PlatformResellerPage() {
     }
   };
 
+  const handleToggleFood = async (tenant: any) => {
+    const nextVal = !tenant.foodEnabled;
+    try {
+      const res = await fetch("/api/platform/tenants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tenant.id,
+          foodEnabled: nextVal,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to toggle Food System");
+      toast.success(
+        `Food & Kitchen system ${nextVal ? "ENABLED" : "DISABLED"} for '${tenant.name}'`
+      );
+      mutate();
+      if (inspectData?.tenant?.id === tenant.id) {
+        setInspectData({
+          ...inspectData,
+          tenant: { ...inspectData.tenant, foodEnabled: nextVal },
+        });
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to toggle Food System");
+    }
+  };
+
   const handleImpersonate = async (tenant: any) => {
     setInspectModalOpen(true);
     setInspectLoading(true);
@@ -141,6 +170,7 @@ export default function PlatformResellerPage() {
           monthlyFeeRupees: feeRupees,
           ownerEmail: ownerEmail || `contact@${slug.toLowerCase()}.com`,
           ownerPhone: ownerPhone || "9876543210",
+          foodEnabled,
         }),
       });
 
@@ -155,6 +185,7 @@ export default function PlatformResellerPage() {
       setSlug("");
       setOwnerEmail("");
       setOwnerPhone("");
+      setFoodEnabled(true);
       mutate();
     } catch (err: any) {
       toast.error(err.message || "Failed to onboard gaming lounge");
@@ -261,6 +292,7 @@ export default function PlatformResellerPage() {
                   <th className="py-3.5 px-4">Location / Slug</th>
                   <th className="py-3.5 px-4">Capacity</th>
                   <th className="py-3.5 px-4">Subscription Plan</th>
+                  <th className="py-3.5 px-4">Food System</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4 text-center">Remote Actions</th>
                 </tr>
@@ -306,6 +338,22 @@ export default function PlatformResellerPage() {
                         <div className="font-mono text-emerald-400 font-bold text-[11px]">
                           {t.monthlyFeePaise > 0 ? formatPaise(t.monthlyFeePaise) + "/mo" : "Master License"}
                         </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFood(t)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                            t.foodEnabled
+                              ? "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                              : "bg-white/[0.04] text-slate-400 border-white/10 hover:bg-white/[0.08]"
+                          }`}
+                          title="Click to toggle Food Ordering & Kitchen Panel for this studio"
+                        >
+                          <UtensilsCrossed className="w-3 h-3" />
+                          <span>{t.foodEnabled ? "FOOD ON" : "FOOD OFF"}</span>
+                        </button>
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -492,6 +540,24 @@ export default function PlatformResellerPage() {
                 />
               </div>
             </div>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 cursor-pointer">
+              <div>
+                <div className="font-bold text-amber-200 flex items-center gap-1.5">
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+                  Enable Food &amp; Kitchen Ordering System
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Activates Cafe Menu on Table Kiosks, live Kitchen KDS (/kitchen), and combined tax billing.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={foodEnabled}
+                onChange={(e) => setFoodEnabled(e.target.checked)}
+                className="w-4 h-4 accent-amber-500"
+              />
+            </label>
           </div>
 
           <DialogFooter>
@@ -547,6 +613,17 @@ export default function PlatformResellerPage() {
                     >
                       {inspectData.tenant.status}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFood(inspectData.tenant)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                        inspectData.tenant.foodEnabled
+                          ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                          : "bg-white/[0.04] text-slate-400 border-white/10"
+                      }`}
+                    >
+                      {inspectData.tenant.foodEnabled ? "FOOD SYSTEM ON" : "FOOD SYSTEM OFF"}
+                    </button>
                   </div>
                   <div className="text-[11px] font-mono text-cyan-400 mt-0.5">
                     /{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa || "N/A"} • Prefix: {inspectData.tenant.invoicePrefix || "PS07"} • GST: {inspectData.tenant.gstRate ?? 18}%

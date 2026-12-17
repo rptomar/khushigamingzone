@@ -159,6 +159,7 @@ export async function GET(req: NextRequest) {
             gstin: tenant.gstin,
             gstRate: tenant.gstRate,
             invoicePrefix: tenant.invoicePrefix,
+            foodEnabled: tenant.foodEnabled,
             createdAt: tenant.createdAt.toISOString(),
           },
           outlets: tenantOutlets.map((o) => ({
@@ -246,6 +247,7 @@ export async function GET(req: NextRequest) {
         name: t.name,
         slug: t.slug,
         status: t.status,
+        foodEnabled: t.foodEnabled,
         planName: isMaster
           ? "Reseller HQ / Enterprise"
           : `${plan?.name || "Professional"} (₹${Math.round(monthlyFeePaise / 100).toLocaleString("en-IN")}/mo)`,
@@ -300,6 +302,7 @@ export async function POST(req: NextRequest) {
       ownerEmail,
       ownerPhone,
       city,
+      foodEnabled,
     } = body;
 
     if (!name || !slug) {
@@ -328,6 +331,7 @@ export async function POST(req: NextRequest) {
         planId: saasPlanId,
         upiVpa: `${cleanSlug}@upi`,
         invoicePrefix: cleanSlug.slice(0, 4).toUpperCase(),
+        foodEnabled: Boolean(foodEnabled),
       })
       .returning();
 
@@ -425,15 +429,22 @@ export async function PATCH(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
-    const { tenantId, status } = body;
+    const { tenantId, status, foodEnabled } = body;
 
-    if (!tenantId || !status) {
-      return NextResponse.json({ error: "tenantId and status are required" }, { status: 400 });
+    if (!tenantId || (status === undefined && foodEnabled === undefined)) {
+      return NextResponse.json(
+        { error: "tenantId and either status or foodEnabled are required" },
+        { status: 400 }
+      );
     }
+
+    const updateFields: Record<string, any> = { updatedAt: new Date() };
+    if (status !== undefined) updateFields.status = status;
+    if (typeof foodEnabled === "boolean") updateFields.foodEnabled = foodEnabled;
 
     const [updated] = await db
       .update(tenants)
-      .set({ status, updatedAt: new Date() })
+      .set(updateFields)
       .where(eq(tenants.id, tenantId))
       .returning();
 
@@ -441,15 +452,19 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
     }
 
+    const changeParts: string[] = [];
+    if (status !== undefined) changeParts.push(`status='${status}'`);
+    if (typeof foodEnabled === "boolean") changeParts.push(`foodEnabled=${foodEnabled}`);
+
     await db.insert(auditLog).values({
       tenantId: DEFAULT_TENANT_ID,
       actorId: auth.session.userId,
       actorName: auth.session.name,
       actorRole: auth.session.role,
-      action: "update_tenant_status",
+      action: typeof foodEnabled === "boolean" && status === undefined ? "toggle_tenant_food" : "update_tenant_status",
       entity: "tenant",
       entityId: updated.id,
-      reason: `Tenant '${updated.name}' status changed to '${status}'`,
+      reason: `Tenant '${updated.name}' updated (${changeParts.join(", ")})`,
     });
 
     return NextResponse.json({ success: true, tenant: updated });

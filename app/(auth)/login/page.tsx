@@ -48,6 +48,13 @@ export default function LoginPage() {
       route: "/reception",
       badge: "Live Board",
     },
+    {
+      role: "Kitchen Display (KDS)",
+      email: "kitchen@ps07gaming.com",
+      pass: "kitchen123",
+      route: "/kitchen",
+      badge: "Food KOT",
+    },
   ];
 
   const handleLogin = async (e?: React.FormEvent, customEmail?: string, customPass?: string, redirectPath?: string) => {
@@ -81,6 +88,8 @@ export default function LoginPage() {
         router.push("/platform");
       } else if (data.user.role === "receptionist") {
         router.push("/reception");
+      } else if (data.user.role === "kitchen") {
+        router.push("/kitchen");
       } else {
         router.push("/owner");
       }

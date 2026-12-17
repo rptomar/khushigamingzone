@@ -20,11 +20,13 @@ export async function GET() {
     // Check 10m break overtime and 30m unpaid invoice deadline automatically
     await scoped.checkBreakAndOverdueAnomalies();
 
-    const [resources, tenant, upcomingBookings] = await Promise.all([
+    const [resources, tenant, upcomingBookings, openFoodOrders] = await Promise.all([
       scoped.getResources(),
       scoped.getTenant(),
       scoped.getUpcomingBookings(),
+      scoped.getFoodOrders({ limit: 80 }),
     ]);
+    const foodEnabled = Boolean(tenant?.foodEnabled);
     const now = new Date();
     const paymentProvider = getPaymentProvider();
 
@@ -119,6 +121,21 @@ export async function GET() {
           }
         }
 
+        // Match non-cancelled unbilled food orders (or orders linked to current session/invoice)
+        const tableFoodOrders = openFoodOrders.filter(
+          (o) =>
+            o.resourceId === r.id &&
+            o.status !== "cancelled" &&
+            ((invoice && o.invoiceId === invoice.id) ||
+              (!o.invoiceId && (o.sessionId === null || o.sessionId === r.currentSessionId)))
+        );
+        const foodSubtotalPaise = tableFoodOrders.reduce((s, o) => s + o.subtotalPaise, 0);
+        const foodTaxPaise = tableFoodOrders.reduce((s, o) => s + o.taxPaise, 0);
+        const foodTotalPaise = tableFoodOrders.reduce((s, o) => s + o.totalPaise, 0);
+        const pendingKitchenCount = tableFoodOrders.filter((o) =>
+          ["placed", "preparing", "ready"].includes(o.status)
+        ).length;
+
         return {
           ...r,
           session,
@@ -135,6 +152,14 @@ export async function GET() {
           isBreakOverdue,
           paymentRemainingSeconds,
           isPaymentOverdue,
+          foodOrders: tableFoodOrders,
+          foodSummary: {
+            count: tableFoodOrders.length,
+            pendingKitchenCount,
+            subtotalPaise: foodSubtotalPaise,
+            taxPaise: foodTaxPaise,
+            totalPaise: foodTotalPaise,
+          },
         };
       })
     );
@@ -177,8 +202,13 @@ export async function GET() {
     const breakOverdueCount = tableCards.filter((c) => c.isBreakOverdue).length;
     const unpaidOverdueCount = tableCards.filter((c) => c.isPaymentOverdue).length;
 
+    const activeFoodOrdersCount = openFoodOrders.filter((o) =>
+      ["placed", "preparing", "ready"].includes(o.status)
+    ).length;
+
     return NextResponse.json({
       serverTimeMs: now.getTime(),
+      foodEnabled,
       tables: tableCards,
       bookings: upcomingBookings,
       summary: {
@@ -190,6 +220,7 @@ export async function GET() {
         stoppingRequestsCount,
         breakOverdueCount,
         unpaidOverdueCount,
+        activeFoodOrdersCount,
       },
     });
   } catch (err: any) {

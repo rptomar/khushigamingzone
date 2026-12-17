@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { paiseToRupees, rupeesToPaise, computeGst, applyDiscount } from "../lib/domain/money";
 import { computeCharge, PricingPlanConfig, AVAILABLE_MEMBERSHIP_PLANS } from "../lib/domain/pricing";
+import {
+  computeFoodLineItem,
+  computeFoodOrderTotals,
+  computeCombinedSessionInvoice,
+  validateFoodStatusTransition,
+} from "../lib/domain/food";
 import { renderInvoicePdfBuffer, renderQaGuidePdfBuffer } from "../lib/pdf/pdf-lib-renderers";
 import {
   validateSessionTransition,
@@ -288,6 +294,116 @@ describe("Serverless PDF Generation (pdf-lib)", () => {
     const head = Buffer.from(bytes.slice(0, 5)).toString("utf8");
     expect(head).toBe("%PDF-");
     expect(bytes.length).toBeGreaterThan(2000);
+  });
+
+  it("renders valid %PDF bytes for combined Gaming + Food Tax Invoice", async () => {
+    const bytes = await renderInvoicePdfBuffer({
+      invoiceNo: "PS07-2026-1099",
+      issueDate: "17 Dec 2026, 08:30 PM",
+      tenantName: "Ps07 Gaming Arena",
+      outletName: "Nexus Mall Flagship Arena",
+      gstin: "07AAACK1234F1Z8",
+      upiVpa: "ps07gaming@upi",
+      customerPhone: "9820012345",
+      customerName: "Rohan Verma",
+      tableName: "Snooker Table 1",
+      resourceTypeName: "snooker",
+      startedAt: "07:30 PM",
+      endedAt: "08:30 PM",
+      durationMinutes: 60,
+      planName: "Standard Hourly",
+      rateDescription: "₹300 / hour",
+      subtotalPaise: 54000,
+      gstPaise: 7420,
+      gamingSubtotalPaise: 30000,
+      gamingGstRate: 18,
+      gamingGstPaise: 5400,
+      foodSubtotalPaise: 24000,
+      foodGstPaise: 2020,
+      foodItems: [
+        {
+          kotNo: "KOT-0101",
+          itemName: "Red Bull Energy Drink",
+          qty: 1,
+          unitPricePaise: 14000,
+          gstRate: 18,
+          lineSubtotalPaise: 14000,
+          lineTaxPaise: 2520,
+          lineTotalPaise: 16520,
+        },
+        {
+          kotNo: "KOT-0101",
+          itemName: "Classic Cold Coffee",
+          qty: 1,
+          unitPricePaise: 12000,
+          gstRate: 5,
+          lineSubtotalPaise: 12000,
+          lineTaxPaise: 600,
+          lineTotalPaise: 12600,
+        },
+      ],
+      totalPaise: 61420,
+      paymentMethod: "upi",
+      status: "paid",
+    });
+    const head = Buffer.from(bytes.slice(0, 5)).toString("utf8");
+    expect(head).toBe("%PDF-");
+    expect(bytes.length).toBeGreaterThan(2000);
+  });
+});
+
+describe("Cafe / Food Split-Tax Engine & KOT Transitions", () => {
+  it("computes exact integer-paise taxes per item (5% cafe vs 18% beverage)", () => {
+    const coffee = computeFoodLineItem({
+      foodItemId: "f-coffee",
+      itemName: "Classic Cold Coffee",
+      qty: 2,
+      unitPricePaise: 12000, // ₹120 x 2 = ₹240
+      gstRate: 5,
+    });
+    const redbull = computeFoodLineItem({
+      foodItemId: "f-rb",
+      itemName: "Red Bull",
+      qty: 1,
+      unitPricePaise: 14000, // ₹140 x 1
+      gstRate: 18,
+    });
+    expect(coffee.lineSubtotalPaise).toBe(24000);
+    expect(coffee.lineTaxPaise).toBe(1200); // 5% of ₹240 = ₹12
+    expect(redbull.lineSubtotalPaise).toBe(14000);
+    expect(redbull.lineTaxPaise).toBe(2520); // 18% of ₹140 = ₹25.20
+
+    const orderTotals = computeFoodOrderTotals([coffee, redbull]);
+    expect(orderTotals.subtotalPaise).toBe(38000);
+    expect(orderTotals.taxPaise).toBe(3720);
+    expect(orderTotals.totalPaise).toBe(41720);
+  });
+
+  it("aggregates gaming + non-cancelled food orders accurately while ignoring cancelled KOTs", () => {
+    const combined = computeCombinedSessionInvoice({
+      gamingSubtotalPaise: 30000, // ₹300 gaming
+      gamingGstRate: 18, // ₹54 GST
+      foodOrders: [
+        { id: "k1", status: "delivered", subtotalPaise: 38000, taxPaise: 3720 },
+        { id: "k2", status: "cancelled", subtotalPaise: 15000, taxPaise: 750 },
+      ],
+    });
+    expect(combined.gamingSubtotalPaise).toBe(30000);
+    expect(combined.gamingGstPaise).toBe(5400);
+    expect(combined.foodSubtotalPaise).toBe(38000);
+    expect(combined.foodGstPaise).toBe(3720);
+    expect(combined.subtotalPaise).toBe(68000);
+    expect(combined.gstPaise).toBe(9120);
+    expect(combined.totalPaise).toBe(77120);
+    expect(combined.foodOrderIds).toEqual(["k1"]);
+  });
+
+  it("enforces legal KOT workflow transitions", () => {
+    expect(() => validateFoodStatusTransition("placed", "preparing")).not.toThrow();
+    expect(() => validateFoodStatusTransition("preparing", "ready")).not.toThrow();
+    expect(() => validateFoodStatusTransition("ready", "delivered")).not.toThrow();
+    expect(() => validateFoodStatusTransition("delivered", "cancelled")).toThrow();
+    expect(() => validateFoodStatusTransition("cancelled", "ready")).toThrow();
   });
 });
 

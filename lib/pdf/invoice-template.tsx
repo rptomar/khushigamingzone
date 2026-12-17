@@ -2,6 +2,17 @@ import React from "react";
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import { paiseToRupeesFormatted } from "@/lib/domain/money";
 
+export interface InvoiceFoodLinePdf {
+  kotNo: string;
+  itemName: string;
+  qty: number;
+  unitPricePaise: number;
+  gstRate: number;
+  lineSubtotalPaise: number;
+  lineTaxPaise: number;
+  lineTotalPaise: number;
+}
+
 export interface InvoicePdfData {
   invoiceNo: string;
   issueDate: string;
@@ -20,6 +31,12 @@ export interface InvoicePdfData {
   rateDescription: string;
   subtotalPaise: number;
   gstPaise: number;
+  gamingSubtotalPaise?: number;
+  gamingGstRate?: number;
+  gamingGstPaise?: number;
+  foodSubtotalPaise?: number;
+  foodGstPaise?: number;
+  foodItems?: InvoiceFoodLinePdf[];
   totalPaise: number;
   paymentMethod: string;
   paymentRef?: string;

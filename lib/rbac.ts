@@ -4,6 +4,7 @@ export type Role =
   | "owner"
   | "manager"
   | "receptionist"
+  | "kitchen"
   | "customer"
   | "device";
 
@@ -23,6 +24,8 @@ export type Permission =
   | "confirm:session_stop"
   | "mark:payment_paid"
   | "view:live_board"
+  | "manage:kitchen"
+  | "manage:food_menu"
   | "kiosk:operate"
   | "customer:play";
 
@@ -43,6 +46,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "confirm:session_stop",
     "mark:payment_paid",
     "view:live_board",
+    "manage:kitchen",
+    "manage:food_menu",
   ],
   reseller: [
     "manage:platform",
@@ -64,6 +69,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "confirm:session_stop",
     "mark:payment_paid",
     "view:live_board",
+    "manage:kitchen",
+    "manage:food_menu",
   ],
   manager: [
     "manage:staff",
@@ -77,6 +84,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "confirm:session_stop",
     "mark:payment_paid",
     "view:live_board",
+    "manage:kitchen",
+    "manage:food_menu",
   ],
   receptionist: [
     "manage:reception",
@@ -84,7 +93,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "confirm:session_stop",
     "mark:payment_paid",
     "view:live_board",
+    "manage:kitchen",
   ],
+  kitchen: ["manage:kitchen", "view:live_board"],
   customer: ["customer:play"],
   device: ["kiosk:operate"],
 };
@@ -110,6 +121,14 @@ export function canAccessPath(role: Role, pathname: string): boolean {
       role === "owner" ||
       role === "manager" ||
       role === "receptionist"
+    );
+  }
+
+  if (pathname.startsWith("/kitchen")) {
+    return (
+      role === "owner" ||
+      role === "manager" ||
+      role === "kitchen"
     );
   }
 

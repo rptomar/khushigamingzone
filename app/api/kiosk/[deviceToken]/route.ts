@@ -24,13 +24,23 @@ export async function GET(
     }
 
     const scoped = getScopedDb(device.tenantId);
-    const resource = await scoped.getResourceById(device.resourceId);
+    const [resource, tenant] = await Promise.all([
+      scoped.getResourceById(device.resourceId),
+      scoped.getTenant(),
+    ]);
 
     if (!resource) {
       return NextResponse.json({ error: "Resource not found for device" }, { status: 404 });
     }
 
-    const activeSession = await scoped.getActiveSessionForResource(resource.id);
+    const foodEnabled = Boolean(tenant?.foodEnabled);
+    const [activeSession, foodMenu, tableOrders] = await Promise.all([
+      scoped.getActiveSessionForResource(resource.id),
+      foodEnabled ? scoped.getFoodMenu(true) : Promise.resolve([]),
+      foodEnabled
+        ? scoped.getFoodOrders({ resourceId: resource.id, unbilledOnly: true, limit: 30 })
+        : Promise.resolve([]),
+    ]);
     const now = new Date();
     let elapsedSeconds = 0;
     let runningAmountPaise = 0;
@@ -100,7 +110,6 @@ export async function GET(
             isPaymentOverdue = diffSec < 0;
           }
 
-          const tenant = await scoped.getTenant();
           const paymentProvider = getPaymentProvider();
           const qrResult = await paymentProvider.createUpiQr({
             invoiceId: invoice.id,
@@ -116,6 +125,26 @@ export async function GET(
       }
     }
 
+    // Include billed food orders too when showing the invoice summary screen
+    const invoiceFoodOrders =
+      invoiceData?.id && foodEnabled
+        ? (await scoped.getFoodOrders({ sessionId: activeSession?.id, limit: 30 })).filter(
+            (o) => o.invoiceId === invoiceData.id || o.status !== "cancelled"
+          )
+        : tableOrders;
+
+    const foodTotals = invoiceFoodOrders.reduce(
+      (acc, o) => {
+        if (o.status === "cancelled") return acc;
+        acc.subtotalPaise += o.subtotalPaise;
+        acc.taxPaise += o.taxPaise;
+        acc.totalPaise += o.totalPaise;
+        acc.count += 1;
+        return acc;
+      },
+      { subtotalPaise: 0, taxPaise: 0, totalPaise: 0, count: 0 }
+    );
+
     return NextResponse.json({
       serverTimeMs: now.getTime(),
       resource,
@@ -126,6 +155,10 @@ export async function GET(
       invoice: invoiceData,
       upiQrDataUrl,
       upiDeepLink,
+      foodEnabled,
+      foodMenu,
+      foodOrders: invoiceFoodOrders,
+      foodTotals,
       breakLimitSeconds: MAX_BREAK_SECONDS,
       breakUsedSeconds,
       breakRemainingSeconds,

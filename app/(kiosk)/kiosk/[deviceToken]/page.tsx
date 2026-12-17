@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useLive } from "@/lib/hooks/useLive";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
+import { FoodOrderDrawer } from "@/components/kiosk/FoodOrderDrawer";
 import { GlowCard } from "@/components/premium/GlowCard";
 import { LiveTimerRing } from "@/components/premium/LiveTimerRing";
 import { KeypadInput } from "@/components/premium/KeypadInput";
@@ -63,6 +64,10 @@ export default function KioskPage() {
     breakUsedSeconds?: number;
     breakRemainingSeconds?: number;
     isBreakOverdue?: boolean;
+    foodEnabled?: boolean;
+    foodMenu?: any[];
+    foodOrders?: any[];
+    foodTotals?: { subtotalPaise: number; taxPaise: number; totalPaise: number; count: number };
     paymentDeadlineMinutes?: number;
     paymentRemainingSeconds?: number | null;
     isPaymentOverdue?: boolean;
@@ -90,6 +95,7 @@ export default function KioskPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [continuedHour, setContinuedHour] = useState<number>(0);
+  const [foodDrawerOpen, setFoodDrawerOpen] = useState(false);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const breakAlertedRef = useRef<boolean>(false);
   const hourAlertedRef = useRef<number>(0);
@@ -397,6 +403,24 @@ export default function KioskPage() {
           </div>
 
           <StatusPill status={resource.status} />
+
+          {/* In-Game Top-Right Order Food Button */}
+          {data?.foodEnabled && (step === "running" || step === "plan") && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setFoodDrawerOpen(true)}
+              className="h-9 px-3.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs gap-1.5 shadow-lg shadow-amber-500/25"
+            >
+              <UtensilsCrossed className="w-3.5 h-3.5" />
+              <span>Order Food</span>
+              {(data?.foodOrders?.filter((o: any) => o.status !== "cancelled").length || 0) > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-black/25 text-black font-mono text-[10px]">
+                  {data.foodOrders!.filter((o: any) => o.status !== "cancelled").length}
+                </span>
+              )}
+            </Button>
+          )}
         </div>
       </header>
 
@@ -573,7 +597,7 @@ export default function KioskPage() {
           </div>
         )}
 
-        {/* STEP 4: START GAME / ORDER FOOD ITEMS (No "Choose Plan" & No Bottom Buttons) */}
+        {/* STEP 4: START GAME / ORDER FOOD ITEMS */}
         {step === "plan" && (
           <div className="w-full max-w-2xl space-y-6 animate-in zoom-in-95 duration-300">
             <div className="flex items-center justify-between gap-4">
@@ -592,108 +616,56 @@ export default function KioskPage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {/* Card 1: Start Game (Hourly ₹300/hr or Active VIP Pass) */}
-              <div className="p-6 rounded-3xl bg-gradient-to-br from-violet-600/20 via-[#0E0E18] to-indigo-600/10 border border-violet-500/40 shadow-xl shadow-violet-600/15 flex flex-col justify-between space-y-5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
-                      {activeMembership ? "VIP Pass Ready" : "Standard Pay-Per-Play"}
-                    </span>
-                    {activeMembership ? (
-                      <Crown className="w-5 h-5 text-amber-400" />
-                    ) : (
-                      <Clock className="w-5 h-5 text-violet-400" />
-                    )}
-                  </div>
-
+            <div className={`grid grid-cols-1 gap-5 ${data?.foodEnabled ? "sm:grid-cols-2" : "max-w-md mx-auto"}`}>
+              {/* Card 1: Clean Full-Card Start Game (No ₹/hr or extra helper text) */}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() =>
+                  handleStartSession(activeMembership ? "membership" : "hourly")
+                }
+                className={`group p-8 min-h-[240px] rounded-3xl border shadow-xl flex flex-col items-center justify-center gap-4 text-center transition-all active:scale-[0.98] ${
+                  activeMembership
+                    ? "bg-gradient-to-br from-amber-500/20 via-[#0E0E18] to-violet-600/15 border-amber-500/50 shadow-amber-500/15 hover:border-amber-400"
+                    : "bg-gradient-to-br from-violet-600/25 via-[#0E0E18] to-cyan-500/15 border-violet-500/50 shadow-violet-600/20 hover:border-cyan-400"
+                }`}
+              >
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-violet-500/30 group-hover:scale-110 transition-transform">
                   {activeMembership ? (
-                    <>
-                      <div className="mt-4 text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
-                        {(activeMembership.remainingMinutes / 60).toFixed(1)} hrs
-                        <span className="text-sm font-normal text-slate-400"> left</span>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-300 leading-relaxed">
-                        {activeMembership.name} ({activeMembership.vipCode}) • Station Rate:{" "}
-                        {formatPaise(resource.hourlyRatePaise)}/hr
-                      </p>
-                    </>
+                    <Crown className="w-8 h-8 text-amber-200" />
                   ) : (
-                    <>
-                      <div className="mt-4 text-4xl font-extrabold text-white font-[family-name:var(--font-mono)]">
-                        {formatPaise(resource.hourlyRatePaise)}
-                        <span className="text-sm font-normal text-slate-400">/hr</span>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                        Billed automatically to the second. Pay via UPI or cash when finished.
-                      </p>
-                    </>
+                    <Zap className="w-8 h-8 text-white" />
                   )}
                 </div>
+                <span className="text-3xl sm:text-4xl font-black tracking-tight text-white font-[family-name:var(--font-display)]">
+                  {submitting
+                    ? "Starting..."
+                    : activeMembership
+                    ? "Start VIP Game"
+                    : "Start Game"}
+                </span>
+              </button>
 
-                <div className="space-y-2">
-                  <Button
-                    size="xl"
-                    onClick={() =>
-                      handleStartSession(activeMembership ? "membership" : "hourly")
-                    }
-                    disabled={submitting}
-                    className="w-full font-extrabold text-base gap-2 shadow-xl bg-gradient-to-r from-violet-600 to-cyan-500 hover:from-violet-500 hover:to-cyan-400 text-white"
-                  >
-                    <Zap className="w-5 h-5" />
-                    <span>
-                      {submitting
-                        ? "Starting..."
-                        : activeMembership
-                        ? "Start VIP Game"
-                        : "Start Game"}
-                    </span>
-                  </Button>
-                  {activeMembership && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleStartSession("hourly")}
-                      className="w-full text-[11px] text-slate-400 hover:text-white underline pt-1"
-                    >
-                      Or Start Standard Hourly ({formatPaise(resource.hourlyRatePaise)}/hr)
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Card 2: Order Food Items */}
-              <div className="p-6 rounded-3xl bg-gradient-to-br from-amber-500/15 via-[#0E0E18] to-orange-600/10 border border-amber-500/35 shadow-xl shadow-amber-500/10 flex flex-col justify-between space-y-5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      Lounge Cafe &amp; Snacks
-                    </span>
-                    <UtensilsCrossed className="w-5 h-5 text-amber-400" />
-                  </div>
-                  <div className="mt-4 text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
-                    Order Food Items
-                  </div>
-                  <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                    Cold beverages, snacks &amp; combos served straight to {resource.name}.
-                  </p>
-                </div>
-
-                <Button
+              {/* Card 2: Order Food Items (Only shown when enabled by Super Admin) */}
+              {data?.foodEnabled && (
+                <button
                   type="button"
-                  variant="outline"
-                  size="xl"
-                  onClick={() =>
-                    toast.info("Order Food Items menu is launching soon! Please ask reception for refreshments.", {
-                      duration: 5000,
-                    })
-                  }
-                  className="w-full font-extrabold text-base gap-2 border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200"
+                  onClick={() => setFoodDrawerOpen(true)}
+                  className="group p-8 min-h-[240px] rounded-3xl bg-gradient-to-br from-amber-500/15 via-[#0E0E18] to-orange-600/10 border border-amber-500/40 hover:border-amber-400 shadow-xl shadow-amber-500/10 flex flex-col items-center justify-center gap-4 text-center transition-all active:scale-[0.98]"
                 >
-                  <UtensilsCrossed className="w-5 h-5" />
-                  <span>Order Food Items</span>
-                </Button>
-              </div>
+                  <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center group-hover:scale-110 transition-transform">
+                    <UtensilsCrossed className="w-8 h-8 text-amber-400" />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-2xl sm:text-3xl font-black text-white font-[family-name:var(--font-display)] block">
+                      Order Food Items
+                    </span>
+                    <span className="text-xs text-slate-400 block">
+                      Served straight to {resource.name}
+                    </span>
+                  </div>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -819,9 +791,30 @@ export default function KioskPage() {
               <h2 className="text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
                 {formatPaise(invoice?.totalPaise || data?.runningAmountPaise || 0)}
               </h2>
-              <span className="text-xs text-slate-400 block">
-                Play Charge: {formatPaise(invoice?.subtotalPaise ?? data?.runningAmountPaise ?? 0)} + 18% GST ({formatPaise(invoice?.gstPaise || 0)})
-              </span>
+              {(invoice?.foodSubtotalPaise || 0) > 0 ? (
+                <div className="mt-2 p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] text-left text-xs font-mono space-y-1 max-w-xs mx-auto">
+                  <div className="flex justify-between text-slate-300">
+                    <span>Gaming Charge</span>
+                    <span>{formatPaise(invoice.gamingSubtotalPaise ?? invoice.subtotalPaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-400 text-[11px]">
+                    <span>Gaming GST ({invoice.gstRate || 18}%)</span>
+                    <span>{formatPaise(invoice.gamingGstPaise ?? invoice.gstPaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-amber-300 pt-1 border-t border-white/[0.06]">
+                    <span>Cafe &amp; Food Items</span>
+                    <span>{formatPaise(invoice.foodSubtotalPaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-amber-200/80 text-[11px]">
+                    <span>Food Individual Taxes</span>
+                    <span>{formatPaise(invoice.foodGstPaise || 0)}</span>
+                  </div>
+                </div>
+              ) : (
+                <span className="text-xs text-slate-400 block">
+                  Play Charge: {formatPaise(invoice?.subtotalPaise ?? data?.runningAmountPaise ?? 0)} + 18% GST ({formatPaise(invoice?.gstPaise || 0)})
+                </span>
+              )}
             </div>
 
             {/* Dynamic UPI QR Code */}
@@ -1009,6 +1002,20 @@ export default function KioskPage() {
           </GlowCard>
         </div>
       )}
+
+      {/* Right-Side Slide-Over Cafe & Food Order Drawer */}
+      <FoodOrderDrawer
+        open={foodDrawerOpen}
+        onClose={() => setFoodDrawerOpen(false)}
+        deviceToken={deviceToken}
+        tableName={resource.name}
+        sessionId={session?.id || null}
+        customerPhone={session?.customerPhone || phone || null}
+        vipCode={vipCode || null}
+        menu={data?.foodMenu || []}
+        existingOrders={data?.foodOrders || []}
+        onOrderPlaced={() => mutate()}
+      />
 
       {/* Bottom Kiosk Footer */}
       <footer className="relative z-20 flex items-center justify-between text-[11px] text-slate-500 w-full pt-4 border-t border-white/[0.06]">

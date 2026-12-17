@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
-import type { InvoicePdfData } from "@/lib/pdf/invoice-template";
+import { eq, inArray, sql } from "drizzle-orm";
+import type { InvoiceFoodLinePdf, InvoicePdfData } from "@/lib/pdf/invoice-template";
 import { renderInvoicePdfBuffer } from "@/lib/pdf/pdf-lib-renderers";
 import {
   db,
   customers,
+  foodOrderItems,
+  foodOrders,
   invoices,
   outlets,
   payments,
@@ -74,6 +76,33 @@ export async function GET(
       .where(eq(payments.invoiceId, invoice.id))
       .limit(1);
 
+    const linkedOrders = await db
+      .select()
+      .from(foodOrders)
+      .where(eq(foodOrders.invoiceId, invoice.id));
+
+    const foodPdfLines: InvoiceFoodLinePdf[] = [];
+    if (linkedOrders.length > 0) {
+      const orderMap = new Map(linkedOrders.map((o) => [o.id, o]));
+      const fItems = await db
+        .select()
+        .from(foodOrderItems)
+        .where(inArray(foodOrderItems.orderId, linkedOrders.map((o) => o.id)));
+      for (const fi of fItems) {
+        const parent = orderMap.get(fi.orderId);
+        foodPdfLines.push({
+          kotNo: parent?.kotNo || "KOT",
+          itemName: fi.itemName,
+          qty: fi.qty,
+          unitPricePaise: fi.unitPricePaise,
+          gstRate: fi.gstRate,
+          lineSubtotalPaise: fi.lineSubtotalPaise,
+          lineTaxPaise: fi.lineTaxPaise,
+          lineTotalPaise: fi.lineTotalPaise,
+        });
+      }
+    }
+
     const startedAtDate = session?.startedAt
       ? new Date(session.startedAt)
       : new Date(invoice.issuedAt.getTime() - 3600000);
@@ -123,6 +152,12 @@ export async function GET(
           : `₹${hourlyRs} / hour (${plan?.billingIncrementMin || 15}m billing block)`,
       subtotalPaise: invoice.subtotalPaise,
       gstPaise: invoice.gstPaise,
+      gamingSubtotalPaise: invoice.gamingSubtotalPaise ?? invoice.subtotalPaise,
+      gamingGstRate: invoice.gstRate,
+      gamingGstPaise: invoice.gamingGstPaise ?? invoice.gstPaise,
+      foodSubtotalPaise: invoice.foodSubtotalPaise ?? 0,
+      foodGstPaise: invoice.foodGstPaise ?? 0,
+      foodItems: foodPdfLines,
       totalPaise: invoice.totalPaise,
       paymentMethod: (payment?.method as InvoicePdfData["paymentMethod"]) || (invoice.status === "paid" ? "upi" : "cash"),
       paymentRef: payment?.providerRef || invoice.invoiceNo,

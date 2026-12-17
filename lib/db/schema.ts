@@ -41,6 +41,7 @@ export const tenants = pgTable("tenants", {
   gstin: varchar("gstin", { length: 32 }),
   gstRate: integer("gst_rate").default(18).notNull(), // 18% default GST
   invoicePrefix: varchar("invoice_prefix", { length: 16 }).default("PS07").notNull(),
+  foodEnabled: boolean("food_enabled").default(false).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
@@ -294,6 +295,11 @@ export const invoices = pgTable("invoices", {
   subtotalPaise: integer("subtotal_paise").notNull(),
   gstRate: integer("gst_rate").default(18).notNull(),
   gstPaise: integer("gst_paise").default(0).notNull(),
+  gamingSubtotalPaise: integer("gaming_subtotal_paise").default(0).notNull(),
+  gamingGstPaise: integer("gaming_gst_paise").default(0).notNull(),
+  foodSubtotalPaise: integer("food_subtotal_paise").default(0).notNull(),
+  foodGstPaise: integer("food_gst_paise").default(0).notNull(),
+  foodOrderIds: jsonb("food_order_ids").$type<string[]>().default([]),
   discountPaise: integer("discount_paise").default(0).notNull(),
   totalPaise: integer("total_paise").notNull(),
   status: varchar("status", { length: 32 }).default("issued").notNull(), // draft, issued, paid, void
@@ -455,4 +461,64 @@ export const bookings = pgTable("bookings", {
 }, (t) => [
   index("bookings_tenant_slot_idx").on(t.tenantId, t.slotStart),
   index("bookings_customer_idx").on(t.customerId),
+]);
+
+// ==========================================
+// 22. Food Menu & Kitchen Orders (KDS)
+// ==========================================
+export const foodItems = pgTable("food_items", {
+  id: varchar("id", { length: 36 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+  tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id),
+  name: varchar("name", { length: 128 }).notNull(),
+  category: varchar("category", { length: 64 }).default("Snacks").notNull(), // Beverages, Snacks, Combos, Meals
+  pricePaise: integer("price_paise").notNull(), // Pre-tax price in paise
+  gstRate: integer("gst_rate").default(5).notNull(), // Individual item tax %, e.g. 5 or 18
+  isVeg: boolean("is_veg").default(true).notNull(),
+  inStock: boolean("in_stock").default(true).notNull(),
+  prepMinutes: integer("prep_minutes").default(8).notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("food_items_tenant_idx").on(t.tenantId),
+]);
+
+export const foodOrders = pgTable("food_orders", {
+  id: varchar("id", { length: 36 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+  tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id),
+  outletId: varchar("outlet_id", { length: 36 }).notNull().references(() => outlets.id),
+  resourceId: varchar("resource_id", { length: 36 }).notNull().references(() => resources.id),
+  sessionId: varchar("session_id", { length: 36 }).references(() => sessions.id), // Null if ordered pre-game
+  customerId: varchar("customer_id", { length: 36 }).references(() => customers.id),
+  invoiceId: varchar("invoice_id", { length: 36 }).references(() => invoices.id), // Populated when billed
+  kotNo: varchar("kot_no", { length: 32 }).notNull(), // e.g. KOT-0001
+  status: varchar("status", { length: 32 }).default("placed").notNull(), // placed, preparing, ready, delivered, cancelled
+  subtotalPaise: integer("subtotal_paise").default(0).notNull(),
+  taxPaise: integer("tax_paise").default(0).notNull(),
+  totalPaise: integer("total_paise").default(0).notNull(),
+  notes: text("notes"),
+  cancelReason: text("cancel_reason"),
+  placedBy: varchar("placed_by", { length: 32 }).default("kiosk").notNull(), // kiosk, reception
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("food_orders_tenant_created_idx").on(t.tenantId, t.createdAt),
+  index("food_orders_session_idx").on(t.sessionId),
+  index("food_orders_resource_idx").on(t.resourceId),
+]);
+
+export const foodOrderItems = pgTable("food_order_items", {
+  id: varchar("id", { length: 36 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
+  orderId: varchar("order_id", { length: 36 }).notNull().references(() => foodOrders.id),
+  foodItemId: varchar("food_item_id", { length: 36 }).references(() => foodItems.id),
+  itemName: varchar("item_name", { length: 128 }).notNull(),
+  qty: integer("qty").default(1).notNull(),
+  unitPricePaise: integer("unit_price_paise").notNull(),
+  gstRate: integer("gst_rate").default(5).notNull(),
+  lineSubtotalPaise: integer("line_subtotal_paise").notNull(),
+  lineTaxPaise: integer("line_tax_paise").notNull(),
+  lineTotalPaise: integer("line_total_paise").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  index("food_order_items_order_idx").on(t.orderId),
 ]);

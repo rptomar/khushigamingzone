@@ -18,6 +18,7 @@ import {
   Banknote,
   Users,
   Crown,
+  UtensilsCrossed,
 } from "lucide-react";
 
 export default function OwnerLayout({
@@ -33,6 +34,7 @@ export default function OwnerLayout({
     { label: "Sessions", href: "/owner/sessions", icon: History },
     { label: "VIP Passes", href: "/owner/memberships", icon: Crown },
     { label: "Customers", href: "/owner/customers", icon: Users },
+    { label: "Cafe Menu", href: "/owner/food", icon: UtensilsCrossed },
     { label: "Alerts", href: "/owner/alerts", icon: AlertTriangle },
     { label: "Cash Audit", href: "/owner/reconciliation", icon: Banknote },
     { label: "Settings", href: "/owner/settings", icon: Settings },
