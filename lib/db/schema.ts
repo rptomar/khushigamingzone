@@ -42,6 +42,8 @@ export const tenants = pgTable("tenants", {
   gstRate: integer("gst_rate").default(18).notNull(), // 18% default GST
   invoicePrefix: varchar("invoice_prefix", { length: 16 }).default("PS07").notNull(),
   foodEnabled: boolean("food_enabled").default(false).notNull(),
+  kioskPin: varchar("kiosk_pin", { length: 16 }).default("123456").notNull(),
+  kioskPairingVersion: integer("kiosk_pairing_version").default(1).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [

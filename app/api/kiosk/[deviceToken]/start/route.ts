@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
+import { getScopedDb, resolveAuthorizedKioskDevice } from "@/lib/db/scoped";
+import { buildUnpairedKioskResponse } from "@/lib/auth/kiosk";
 import { z } from "zod";
 
 const startSessionSchema = z
@@ -30,10 +31,14 @@ export async function POST(
       );
     }
 
-    const device = await resolveDeviceByToken(deviceToken);
-    if (!device) {
+    const authCheck = await resolveAuthorizedKioskDevice(deviceToken);
+    if (authCheck.status === "not_found") {
       return NextResponse.json({ error: "Resource not found for device token" }, { status: 404 });
     }
+    if (authCheck.status === "unpaired") {
+      return buildUnpairedKioskResponse();
+    }
+    const device = authCheck.device;
 
     const scoped = getScopedDb(device.tenantId);
 

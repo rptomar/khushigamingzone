@@ -23,6 +23,7 @@ import {
   Pencil,
   Trash2,
   AlertTriangle,
+  KeyRound,
 } from "lucide-react";
 
 export default function OwnerSettingsPage() {
@@ -53,6 +54,9 @@ export default function OwnerSettingsPage() {
   const [upiVpa, setUpiVpa] = useState("ps07gaming@upi");
   const [gstin, setGstin] = useState("27AAACK1234F1Z5");
   const [invoicePrefix, setInvoicePrefix] = useState("PS07");
+  const [kioskPin, setKioskPin] = useState("123456");
+  const [kioskPairingVersion, setKioskPairingVersion] = useState(1);
+  const [rotatingPin, setRotatingPin] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const fetchSettingsData = async () => {
@@ -69,6 +73,8 @@ export default function OwnerSettingsPage() {
         setUpiVpa(resTenant.tenant.upiVpa || "ps07gaming@upi");
         setGstin(resTenant.tenant.gstin || "");
         setInvoicePrefix(resTenant.tenant.invoicePrefix || "PS07");
+        setKioskPin(resTenant.tenant.kioskPin || "123456");
+        setKioskPairingVersion(resTenant.tenant.kioskPairingVersion || 1);
       }
     } catch {
       toast.error("Failed to load settings data");
@@ -78,6 +84,26 @@ export default function OwnerSettingsPage() {
   useEffect(() => {
     fetchSettingsData();
   }, []);
+
+  const handleRotateKioskPin = async () => {
+    setRotatingPin(true);
+    try {
+      const res = await fetch("/api/owner/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "rotate_kiosk_pin" }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to rotate PIN");
+      setKioskPin(json.kioskPin);
+      setKioskPairingVersion(json.kioskPairingVersion);
+      toast.success(`New Kiosk Pairing PIN: ${json.kioskPin}. Unpaired & remote browsers locked out!`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to rotate PIN");
+    } finally {
+      setRotatingPin(false);
+    }
+  };
 
   const handleAddTable = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -407,6 +433,48 @@ export default function OwnerSettingsPage() {
 
         {/* TAB 2: Tablet Kiosk Screens & QR Pairing */}
         <TabsContent value="kiosks" className="mt-6 space-y-4">
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <KeyRound className="w-5 h-5 text-amber-400 mt-0.5 flex-shrink-0" />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-white text-sm">Studio Kiosk Pairing PIN:</span>
+                  <span className="px-2.5 py-0.5 rounded-lg bg-black/50 border border-amber-500/40 font-mono text-base font-extrabold text-amber-300 tracking-widest">
+                    {kioskPin}
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    (Lock v{kioskPairingVersion})
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-300">
+                  Table kiosks stay locked in Incognito and on unverified phones until paired once using this PIN or staff login.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => copyToClipboard(kioskPin)}
+                className="gap-1.5 text-xs border-amber-500/30 text-amber-200"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy PIN</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={rotatingPin}
+                onClick={handleRotateKioskPin}
+                className="text-xs font-bold"
+              >
+                {rotatingPin ? "Rotating..." : "Rotate PIN & Lock All"}
+              </Button>
+            </div>
+          </div>
+
           <div className="p-4 rounded-2xl bg-violet-600/10 border border-violet-500/20 text-sm text-slate-300 flex items-start gap-3">
             <QrCode className="w-5 h-5 text-violet-400 mt-0.5 flex-shrink-0" />
             <div>

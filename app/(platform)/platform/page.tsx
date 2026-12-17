@@ -25,6 +25,8 @@ import {
   AlertTriangle,
   MapPin,
   UtensilsCrossed,
+  KeyRound,
+  Copy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +58,16 @@ export default function PlatformResellerPage() {
   const [ownerEmail, setOwnerEmail] = useState("");
   const [ownerPhone, setOwnerPhone] = useState("");
   const [foodEnabled, setFoodEnabled] = useState(true);
+  const [provisionedCreds, setProvisionedCreds] = useState<{
+    studioName: string;
+    slug: string;
+    kioskPin: string;
+    loginUrl: string;
+    accounts: Array<{ role: string; label: string; email: string; password: string; panelUrl: string }>;
+    kioskUrls: Array<{ tableName: string; url: string }>;
+  } | null>(null);
+  const [credActionBusy, setCredActionBusy] = useState<string | null>(null);
+  const [resetPasswordsMap, setResetPasswordsMap] = useState<Record<string, string>>({});
 
   const { data, isLoading, mutate } = useLive<any>("/api/platform/tenants", {
     refreshInterval: 5000,
@@ -175,9 +187,10 @@ export default function PlatformResellerPage() {
       });
 
       if (!res.ok) throw new Error("Onboarding failed");
+      const json = await res.json();
 
       toast.success("Gaming Zone Onboarded!", {
-        description: `'${tenantName}' has been added to your reseller fleet.`,
+        description: `'${tenantName}' provisioned with 4 panel logins and a Kiosk Pairing PIN.`,
       });
 
       setOnboardModalOpen(false);
@@ -186,11 +199,103 @@ export default function PlatformResellerPage() {
       setOwnerEmail("");
       setOwnerPhone("");
       setFoodEnabled(true);
+      if (json.credentials) {
+        setProvisionedCreds(json.credentials);
+      }
       mutate();
     } catch (err: any) {
       toast.error(err.message || "Failed to onboard gaming lounge");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const copyText = (text: string, label = "Copied to clipboard") => {
+    navigator.clipboard.writeText(text);
+    toast.success(label);
+  };
+
+  const handleResetUserPassword = async (tenantId: string, userId: string) => {
+    setCredActionBusy(userId);
+    try {
+      const res = await fetch("/api/platform/tenants/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_user_password", tenantId, userId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Reset failed");
+      setResetPasswordsMap((prev) => ({
+        ...prev,
+        [userId]: json.credential.password,
+      }));
+      toast.success(`Password reset for ${json.credential.email}! Copy it now.`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to reset password");
+    } finally {
+      setCredActionBusy(null);
+    }
+  };
+
+  const handleRotateStudioKioskPin = async (tenantId: string) => {
+    setCredActionBusy("rotate_pin");
+    try {
+      const res = await fetch("/api/platform/tenants/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "rotate_kiosk_pin", tenantId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "PIN rotation failed");
+      if (inspectData?.tenant?.id === tenantId) {
+        setInspectData({
+          ...inspectData,
+          tenant: {
+            ...inspectData.tenant,
+            kioskPin: json.kioskPin,
+            kioskPairingVersion: json.kioskPairingVersion,
+          },
+        });
+      }
+      toast.success(`New Kiosk PIN: ${json.kioskPin}. Unpaired tablets locked out!`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to rotate Kiosk PIN");
+    } finally {
+      setCredActionBusy(null);
+    }
+  };
+
+  const handleProvisionMissingRoles = async (tenant: any) => {
+    setCredActionBusy("provision_roles");
+    try {
+      const res = await fetch("/api/platform/tenants/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "provision_missing_roles", tenantId: tenant.id }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Provision failed");
+      if (json.createdAccounts?.length > 0) {
+        setProvisionedCreds({
+          studioName: tenant.name,
+          slug: tenant.slug,
+          kioskPin: json.kioskPin || tenant.kioskPin || "123456",
+          loginUrl: "/login",
+          accounts: json.createdAccounts,
+          kioskUrls: (inspectData?.resources || []).map((r: any) => ({
+            tableName: r.name,
+            url: `/kiosk/${r.deviceToken}`,
+          })),
+        });
+        toast.success(`Created ${json.createdAccounts.length} new staff account(s)!`);
+        handleImpersonate(tenant);
+      } else {
+        toast.info("All 4 panel roles (Owner, Manager, Reception, Kitchen) already exist!");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to provision staff roles");
+    } finally {
+      setCredActionBusy(null);
     }
   };
 
@@ -344,11 +449,10 @@ export default function PlatformResellerPage() {
                         <button
                           type="button"
                           onClick={() => handleToggleFood(t)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${
-                            t.foodEnabled
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${t.foodEnabled
                               ? "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
                               : "bg-white/[0.04] text-slate-400 border-white/10 hover:bg-white/[0.08]"
-                          }`}
+                            }`}
                           title="Click to toggle Food Ordering & Kitchen Panel for this studio"
                         >
                           <UtensilsCrossed className="w-3 h-3" />
@@ -358,13 +462,12 @@ export default function PlatformResellerPage() {
 
                       <td className="py-3.5 px-4">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            isActive
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${isActive
                               ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                               : isTrial
-                              ? "bg-amber-500/10 text-amber-300 border border-amber-500/30"
-                              : "bg-rose-500/10 text-rose-400 border border-rose-500/30"
-                          }`}
+                                ? "bg-amber-500/10 text-amber-300 border border-amber-500/30"
+                                : "bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                            }`}
                         >
                           {t.status}
                         </span>
@@ -387,11 +490,10 @@ export default function PlatformResellerPage() {
                               size="sm"
                               variant="outline"
                               onClick={() => handleToggleStatus(t)}
-                              className={`gap-1 text-[11px] h-7 ${
-                                isActive
+                              className={`gap-1 text-[11px] h-7 ${isActive
                                   ? "border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
                                   : "border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                              }`}
+                                }`}
                             >
                               <Power className="w-3 h-3" />
                               <span>{isActive ? "Suspend" : "Resume"}</span>
@@ -605,22 +707,20 @@ export default function PlatformResellerPage() {
                   <div className="flex items-center gap-2">
                     <span className="text-base font-extrabold text-white">{inspectData.tenant.name}</span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        inspectData.tenant.status === "active"
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${inspectData.tenant.status === "active"
                           ? "bg-emerald-500/15 text-emerald-400"
                           : "bg-rose-500/15 text-rose-400"
-                      }`}
+                        }`}
                     >
                       {inspectData.tenant.status}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleToggleFood(inspectData.tenant)}
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
-                        inspectData.tenant.foodEnabled
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${inspectData.tenant.foodEnabled
                           ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
                           : "bg-white/[0.04] text-slate-400 border-white/10"
-                      }`}
+                        }`}
                     >
                       {inspectData.tenant.foodEnabled ? "FOOD SYSTEM ON" : "FOOD SYSTEM OFF"}
                     </button>
@@ -699,11 +799,10 @@ export default function PlatformResellerPage() {
                     key={t.id}
                     type="button"
                     onClick={() => setInspectTab(t.id as any)}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
-                      inspectTab === t.id
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${inspectTab === t.id
                         ? "bg-cyan-600 text-white"
                         : "bg-white/[0.04] text-slate-400 hover:text-white"
-                    }`}
+                      }`}
                   >
                     {t.label}
                   </button>
@@ -856,43 +955,146 @@ export default function PlatformResellerPage() {
                 </div>
               )}
 
-              {/* TAB 4: USERS & STAFF */}
+              {/* TAB 4: USERS, CREDENTIALS & KIOSK LOCK */}
               {inspectTab === "users" && (
-                <div className="max-h-72 overflow-y-auto space-y-2">
+                <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+                  {/* Kiosk Pairing PIN Card */}
+                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Studio Kiosk Tablet Pairing PIN (Required on Incognito / New Tablets)</span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="px-2.5 py-0.5 rounded bg-black/60 border border-amber-500/40 font-mono text-sm font-extrabold text-amber-300 tracking-widest">
+                          {inspectData.tenant.kioskPin || "123456"}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Lock Version v{inspectData.tenant.kioskPairingVersion || 1}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => copyText(inspectData.tenant.kioskPin || "123456", "Kiosk PIN copied")}
+                        className="h-7 text-[11px] border-amber-500/30 text-amber-200 gap-1"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy PIN</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={credActionBusy === "rotate_pin"}
+                        onClick={() => handleRotateStudioKioskPin(inspectData.tenant.id)}
+                        className="h-7 text-[11px] border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                      >
+                        {credActionBusy === "rotate_pin" ? "Rotating..." : "Rotate PIN"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-300">
+                      Provisioned Studio Panel Logins ({inspectData.users?.length || 0})
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={credActionBusy === "provision_roles"}
+                      onClick={() => handleProvisionMissingRoles(inspectData.tenant)}
+                      className="h-7 text-[11px] border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10 gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>
+                        {credActionBusy === "provision_roles" ? "Provisioning..." : "Ensure All 4 Panel Logins"}
+                      </span>
+                    </Button>
+                  </div>
+
                   {(!inspectData.users || inspectData.users.length === 0) ? (
                     <div className="p-6 text-center text-slate-400">No staff users found for this studio.</div>
                   ) : (
-                    inspectData.users.map((u: any) => (
-                      <div
-                        key={u.id}
-                        className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div>
-                          <div className="font-bold text-white flex items-center gap-2">
-                            <Users className="w-3.5 h-3.5 text-cyan-400" />
-                            <span>{u.name}</span>
-                            <span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[10px] font-mono uppercase">
-                              {u.role}
-                            </span>
+                    inspectData.users.map((u: any) => {
+                      const newPass = resetPasswordsMap[u.id];
+                      const panelRoute =
+                        u.role === "kitchen"
+                          ? "/kitchen"
+                          : u.role === "receptionist"
+                          ? "/reception"
+                          : u.role === "super_admin" || u.role === "reseller"
+                          ? "/platform"
+                          : "/owner";
+
+                      return (
+                        <div
+                          key={u.id}
+                          className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-col gap-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-white flex items-center gap-2">
+                                <Users className="w-3.5 h-3.5 text-cyan-400" />
+                                <span>{u.name}</span>
+                                <span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[10px] font-mono uppercase">
+                                  {u.role} → {panelRoute}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-400 mt-1">
+                                Email: <span className="text-slate-200">{u.email}</span> • Phone: {u.phone || "N/A"}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={credActionBusy === u.id}
+                                onClick={() => handleResetUserPassword(inspectData.tenant.id, u.id)}
+                                className="h-7 text-[11px] border-amber-500/35 text-amber-300 hover:bg-amber-500/10 gap-1"
+                              >
+                                <KeyRound className="w-3 h-3" />
+                                <span>{credActionBusy === u.id ? "Resetting..." : "Reset Password"}</span>
+                              </Button>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.active ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
+                                  }`}
+                              >
+                                {u.active ? "Active" : "Inactive"}
+                              </span>
+                            </div>
                           </div>
-                          <div className="text-[11px] font-mono text-slate-400 mt-1">
-                            Email: {u.email} • Phone: {u.phone || "N/A"}
-                          </div>
+
+                          {newPass && (
+                            <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2">
+                              <div className="text-[11px] font-mono text-emerald-200">
+                                New Password: <strong className="text-white select-all">{newPass}</strong>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  copyText(
+                                    `Panel: ${panelRoute}\nEmail: ${u.email}\nPassword: ${newPass}`,
+                                    "Login credential copied!"
+                                  )
+                                }
+                                className="h-6 text-[10px] text-emerald-300 gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </Button>
+                            </div>
+                          )}
                         </div>
-                        <div className="text-right">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              u.active ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
-                            }`}
-                          >
-                            {u.active ? "Active" : "Inactive"}
-                          </span>
-                          <div className="text-[10px] text-slate-500 mt-1">
-                            Joined {new Date(u.createdAt).toLocaleDateString("en-IN")}
-                          </div>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -950,6 +1152,115 @@ export default function PlatformResellerPage() {
               )}
             </div>
           ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Provisioned Credentials & Kiosk Locks One-Time Modal */}
+      <Dialog open={!!provisionedCreds} onOpenChange={(o) => !o && setProvisionedCreds(null)}>
+        <DialogContent className="bg-[#0E0E18] border border-emerald-500/35 text-white max-w-2xl max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-emerald-300">
+              <KeyRound className="w-5 h-5 text-amber-400" />
+              Studio Credentials &amp; Kiosk Locks — {provisionedCreds?.studioName}
+            </DialogTitle>
+          </DialogHeader>
+
+          {provisionedCreds && (
+            <div className="space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold">Save &amp; Share These Credentials Now</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    Passwords are stored hashed in Neon PostgreSQL. Sign in at <code className="text-cyan-300">/login</code> for each studio panel.
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[10px] uppercase text-amber-300">Kiosk Pairing PIN</div>
+                  <div className="font-mono text-xl font-black text-white tracking-widest">
+                    {provisionedCreds.kioskPin}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-bold text-slate-200">Studio Staff Panel Logins</div>
+                {provisionedCreds.accounts.map((acc) => (
+                  <div
+                    key={acc.email}
+                    className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="font-bold text-white">
+                        {acc.label}{" "}
+                        <span className="ml-1 px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 font-mono text-[10px]">
+                          {acc.panelUrl}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-300 mt-1">
+                        Email: <span className="text-cyan-300">{acc.email}</span> • Password:{" "}
+                        <span className="text-emerald-300 font-bold select-all">{acc.password}</span>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        copyText(
+                          `${acc.label} (${acc.panelUrl})\nEmail: ${acc.email}\nPassword: ${acc.password}`,
+                          `${acc.label} credentials copied`
+                        )
+                      }
+                      className="h-7 text-[11px] gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+
+              {provisionedCreds.kioskUrls.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-bold text-slate-200">Locked Kiosk Tablet URLs (Require PIN {provisionedCreds.kioskPin})</div>
+                  <div className="max-h-32 overflow-y-auto space-y-1 p-2.5 rounded-xl bg-black/40 border border-white/[0.06] font-mono text-[11px] text-slate-300">
+                    {provisionedCreds.kioskUrls.map((k) => (
+                      <div key={k.url} className="flex justify-between">
+                        <span>{k.tableName}</span>
+                        <span className="text-cyan-400">{k.url}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <DialogFooter className="gap-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const text = [
+                      `Studio: ${provisionedCreds.studioName}`,
+                      `Login URL: ${window.location.origin}/login`,
+                      `Studio Kiosk Pairing PIN: ${provisionedCreds.kioskPin}`,
+                      "",
+                      ...provisionedCreds.accounts.map(
+                        (a) => `${a.label} (${a.panelUrl}): ${a.email} / ${a.password}`
+                      ),
+                      "",
+                      ...provisionedCreds.kioskUrls.map(
+                        (k) => `${k.tableName}: ${window.location.origin}${k.url}`
+                      ),
+                    ].join("\n");
+                    copyText(text, "All studio credentials & Kiosk PIN copied!");
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy All Credentials &amp; PIN</span>
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

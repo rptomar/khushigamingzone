@@ -1,15 +1,30 @@
 import React from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getAuthSession } from "@/lib/auth/session";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
 import { SessionGuardBar } from "@/components/premium/SessionGuardBar";
 import { Button } from "@/components/ui/button";
 import { Layers, ArrowLeft, Globe } from "lucide-react";
 
-export default function PlatformLayout({
+export const dynamic = "force-dynamic";
+
+export default async function PlatformLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const session = await getAuthSession();
+  if (!session) {
+    redirect("/login?from=/platform");
+  }
+
+  if (session.role !== "super_admin" && session.role !== "reseller") {
+    if (session.role === "kitchen") redirect("/kitchen");
+    if (session.role === "receptionist") redirect("/reception");
+    redirect("/owner");
+  }
+
   return (
     <div className="min-h-screen bg-[#07070B] text-slate-100 flex flex-col">
       {/* Top Bar */}
@@ -19,7 +34,7 @@ export default function PlatformLayout({
             <KhushiLogo size="md" href="/platform" />
             <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-bold">
               <Layers className="w-3.5 h-3.5" />
-              <span>Reseller & Multi-Tenant HQ</span>
+              <span>Reseller &amp; Multi-Tenant HQ</span>
             </div>
           </div>
 
@@ -50,4 +65,3 @@ export default function PlatformLayout({
     </div>
   );
 }
-

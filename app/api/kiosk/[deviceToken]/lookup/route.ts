@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db, customers, memberships } from "@/lib/db";
-import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
+import { getScopedDb, resolveAuthorizedKioskDevice } from "@/lib/db/scoped";
+import { buildUnpairedKioskResponse } from "@/lib/auth/kiosk";
 import { z } from "zod";
 
 const lookupSchema = z.object({
@@ -23,10 +24,14 @@ export async function POST(
       return NextResponse.json({ error: "Invalid lookup request" }, { status: 400 });
     }
 
-    const device = await resolveDeviceByToken(deviceToken);
-    if (!device) {
+    const authCheck = await resolveAuthorizedKioskDevice(deviceToken);
+    if (authCheck.status === "not_found") {
       return NextResponse.json({ error: "Device token not found or revoked" }, { status: 404 });
     }
+    if (authCheck.status === "unpaired") {
+      return buildUnpairedKioskResponse();
+    }
+    const device = authCheck.device;
 
     const scoped = getScopedDb(device.tenantId);
 

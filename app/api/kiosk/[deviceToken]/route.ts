@@ -3,8 +3,9 @@ import {
   getScopedDb,
   MAX_BREAK_SECONDS,
   PAYMENT_DEADLINE_MINUTES,
-  resolveDeviceByToken,
+  resolveAuthorizedKioskDevice,
 } from "@/lib/db/scoped";
+import { getAuthSession } from "@/lib/auth/session";
 import { computeCharge } from "@/lib/domain/pricing";
 import { getPaymentProvider } from "@/lib/providers/payment";
 
@@ -14,16 +15,38 @@ export async function GET(
 ) {
   try {
     const { deviceToken } = await params;
-    const device = await resolveDeviceByToken(deviceToken);
+    const authCheck = await resolveAuthorizedKioskDevice(deviceToken);
 
-    if (!device) {
+    if (authCheck.status === "not_found") {
       return NextResponse.json(
         { error: "Kiosk device token is invalid or revoked" },
         { status: 404 }
       );
     }
 
+    const device = authCheck.device;
     const scoped = getScopedDb(device.tenantId);
+
+    if (authCheck.status === "unpaired") {
+      const [resource, staffSession] = await Promise.all([
+        scoped.getResourceById(device.resourceId),
+        getAuthSession(),
+      ]);
+      const canStaffSessionPair = Boolean(
+        staffSession &&
+          ["super_admin", "owner", "manager", "receptionist"].includes(staffSession.role) &&
+          (staffSession.role === "super_admin" || staffSession.tenantId === device.tenantId)
+      );
+      return NextResponse.json({
+        paired: false,
+        canStaffSessionPair,
+        tenantName: authCheck.tenantName,
+        resource: resource
+          ? { id: resource.id, name: resource.name, typeCode: resource.typeCode, status: "locked" }
+          : null,
+      });
+    }
+
     const [resource, tenant] = await Promise.all([
       scoped.getResourceById(device.resourceId),
       scoped.getTenant(),
@@ -146,7 +169,9 @@ export async function GET(
     );
 
     return NextResponse.json({
+      paired: true,
       serverTimeMs: now.getTime(),
+      tenantName: tenant?.name || "Ps07 Gaming Arena",
       resource,
       session: activeSession,
       elapsedSeconds,

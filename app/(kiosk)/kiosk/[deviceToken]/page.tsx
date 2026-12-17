@@ -29,11 +29,11 @@ import {
   Zap,
   FileText,
   Wrench,
-  KeyRound,
   Phone,
   Coffee,
   ShieldAlert,
   UtensilsCrossed,
+  Lock,
 } from "lucide-react";
 
 type KioskStep = "idle" | "identify" | "plan" | "running" | "stopping" | "payment" | "success";
@@ -51,6 +51,9 @@ export default function KioskPage() {
 
   // Live polling (2.5s) for table & session state
   const { data, isLoading, mutate, isReconnecting } = useLive<{
+    paired?: boolean;
+    canStaffSessionPair?: boolean;
+    tenantName?: string;
     serverTimeMs?: number;
     resource: any;
     session: any;
@@ -96,6 +99,11 @@ export default function KioskPage() {
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [continuedHour, setContinuedHour] = useState<number>(0);
   const [foodDrawerOpen, setFoodDrawerOpen] = useState(false);
+  const [pairMode, setPairMode] = useState<"pin" | "staff">("pin");
+  const [pairPin, setPairPin] = useState("");
+  const [pairEmail, setPairEmail] = useState("");
+  const [pairPassword, setPairPassword] = useState("");
+  const [pairingBusy, setPairingBusy] = useState(false);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const breakAlertedRef = useRef<boolean>(false);
   const hourAlertedRef = useRef<number>(0);
@@ -359,11 +367,188 @@ export default function KioskPage() {
     }
   };
 
+  const handlePairDevice = async (modeOverride?: "session") => {
+    const mode = modeOverride || pairMode;
+    if (mode === "pin" && pairPin.trim().length < 4) {
+      toast.error("Enter the Studio Kiosk Pairing PIN");
+      return;
+    }
+    if (mode === "staff" && (!pairEmail.trim() || !pairPassword)) {
+      toast.error("Enter studio staff email and password");
+      return;
+    }
+
+    setPairingBusy(true);
+    try {
+      const payload =
+        mode === "session"
+          ? { mode: "session" }
+          : mode === "pin"
+          ? { mode: "pin", pin: pairPin.trim() }
+          : { mode: "staff", email: pairEmail.trim(), password: pairPassword };
+      const res = await fetch(`/api/kiosk/${deviceToken}/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Pairing failed");
+      toast.success(`Tablet paired cleanly to ${json.tableName}!`);
+      setPairPin("");
+      setPairPassword("");
+      await mutate();
+    } catch (err: any) {
+      toast.error(err.message || "Device authorization failed");
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
   if (isLoading && !data) {
     return (
       <div className="min-h-screen bg-[#07070B] flex flex-col items-center justify-center p-6 text-center text-slate-100">
         <Clock className="w-10 h-10 text-violet-400 mb-3 animate-spin" />
         <p className="text-sm text-slate-400">Connecting to Kiosk Station...</p>
+      </div>
+    );
+  }
+
+  if (data && data.paired === false) {
+    return (
+      <div className="min-h-screen w-full bg-[#07070B] text-slate-100 flex flex-col items-center justify-center p-6 relative overflow-hidden">
+        <div className="absolute -top-32 -left-32 w-[45vw] h-[45vw] rounded-full bg-amber-500/10 blur-[140px] pointer-events-none" />
+        <div className="absolute -bottom-32 -right-32 w-[45vw] h-[45vw] rounded-full bg-violet-600/15 blur-[140px] pointer-events-none" />
+
+        <div className="relative z-10 w-full max-w-md space-y-6">
+          <div className="flex flex-col items-center text-center space-y-2">
+            <KhushiLogo size="md" />
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mt-2">
+              <Lock className="w-7 h-7 text-amber-400" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-white font-[family-name:var(--font-display)]">
+              Tablet Authorization Required
+            </h1>
+            <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
+              This browser is not paired to <strong className="text-slate-200">{data.tenantName || "this studio"}</strong> for{" "}
+              <strong className="text-amber-300">{resource?.name || "this station"}</strong>.
+              Random browsers or incognito tabs cannot start games without studio authorization.
+            </p>
+          </div>
+
+          <GlowCard hoverEffect={false} className="p-6 space-y-4 border-amber-500/30">
+            {data.canStaffSessionPair && (
+              <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                <p className="text-xs text-emerald-200 font-semibold">
+                  Verified Studio Staff Session Detected
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={pairingBusy}
+                  onClick={() => handlePairDevice("session")}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                >
+                  {pairingBusy ? "Authorizing..." : "One-Click Pair This Table Tablet"}
+                </Button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+              <button
+                type="button"
+                onClick={() => setPairMode("pin")}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+                  pairMode === "pin" ? "bg-amber-500 text-black" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Studio Pairing PIN
+              </button>
+              <button
+                type="button"
+                onClick={() => setPairMode("staff")}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors ${
+                  pairMode === "staff" ? "bg-violet-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Staff Credentials
+              </button>
+            </div>
+
+            {pairMode === "pin" ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handlePairDevice();
+                }}
+                className="space-y-3"
+              >
+                <label className="block text-xs font-semibold text-slate-300">
+                  Enter 6-Digit Studio Kiosk Pairing PIN
+                </label>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={12}
+                  value={pairPin}
+                  onChange={(e) => setPairPin(e.target.value)}
+                  placeholder="••••••"
+                  className="h-12 text-center text-xl font-mono tracking-[0.4em] bg-black/50 border-amber-500/40"
+                  required
+                />
+                <p className="text-[11px] text-slate-400">
+                  Find your studio PIN in <strong>Owner Settings → Kiosk Screens</strong> or <strong>Super Admin → Inspect Studio</strong>.
+                </p>
+                <Button
+                  type="submit"
+                  disabled={pairingBusy}
+                  className="w-full h-11 font-bold bg-amber-500 hover:bg-amber-400 text-black"
+                >
+                  {pairingBusy ? "Verifying PIN..." : "Pair & Unlock Table Kiosk"}
+                </Button>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handlePairDevice();
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Studio Staff Email (Owner / Manager / Reception)
+                  </label>
+                  <Input
+                    type="email"
+                    value={pairEmail}
+                    onChange={(e) => setPairEmail(e.target.value)}
+                    placeholder="reception@ps07gaming.com"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Password
+                  </label>
+                  <Input
+                    type="password"
+                    value={pairPassword}
+                    onChange={(e) => setPairPassword(e.target.value)}
+                    placeholder="••••••••"
+                    required
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={pairingBusy}
+                  className="w-full h-11 font-bold"
+                >
+                  {pairingBusy ? "Authorizing..." : "Authorize Tablet via Staff Login"}
+                </Button>
+              </form>
+            )}
+          </GlowCard>
+        </div>
       </div>
     );
   }
@@ -477,7 +662,7 @@ export default function KioskPage() {
         {step === "identify" && (
           <div className="w-full max-w-md space-y-5 animate-in zoom-in-95 duration-300 flex flex-col items-center">
             {/* Mode Switcher Tabs */}
-            <div className="w-full grid grid-cols-2 p-1.5 rounded-2xl bg-white/[0.04] border border-white/10">
+            <div className="w-full grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-white/[0.04] border border-white/10">
               <button
                 type="button"
                 onClick={() => setLoginMode("phone")}
@@ -490,18 +675,27 @@ export default function KioskPage() {
                 <Phone className="w-3.5 h-3.5" />
                 <span>Mobile Number</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setLoginMode("vip")}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                  loginMode === "vip"
-                    ? "bg-amber-500 text-black shadow-lg"
-                    : "text-slate-400 hover:text-amber-300"
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>VIP Unique ID</span>
-              </button>
+
+              {/* Premium Yellowish Running Animation around VIP Unique ID Tab */}
+              <div className="vip-tab-frame">
+                <div className="vip-tab-beam" />
+                <button
+                  type="button"
+                  onClick={() => setLoginMode("vip")}
+                  className={`vip-tab-shimmer relative z-10 w-full h-full py-2.5 px-3 rounded-[10px] text-xs font-extrabold flex items-center justify-center gap-2 overflow-hidden transition-all ${
+                    loginMode === "vip"
+                      ? "bg-gradient-to-r from-yellow-400 via-amber-400 to-yellow-500 text-black shadow-lg"
+                      : "bg-[#14110A] text-amber-300 hover:text-yellow-200"
+                  }`}
+                >
+                  <Crown
+                    className={`w-3.5 h-3.5 ${
+                      loginMode === "vip" ? "text-black" : "text-yellow-400 animate-pulse"
+                    }`}
+                  />
+                  <span>VIP Unique ID</span>
+                </button>
+              </div>
             </div>
 
             {loginMode === "phone" ? (

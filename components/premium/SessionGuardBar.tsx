@@ -108,6 +108,12 @@ export function SessionGuardBar({
   const isRoleMismatch = checked && user && !allowed;
   const home = user ? ROLE_HOME[user.role] || { label: "Login", href: "/login" } : null;
 
+  useEffect(() => {
+    if (isSignedOut) {
+      router.replace(`/login?from=/${expectedPanel}`);
+    }
+  }, [isSignedOut, expectedPanel, router]);
+
   return (
     <>
       <div className="flex items-center gap-2.5">

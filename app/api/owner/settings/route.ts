@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import crypto from "crypto";
+import { eq, sql } from "drizzle-orm";
 import { db, auditLog, tenants } from "@/lib/db";
 import { requireAuthSession } from "@/lib/auth/session";
 import { z } from "zod";
 
-const updateSettingsSchema = z.object({
-  upiVpa: z.string().min(3).max(128),
-  gstin: z.string().max(32).optional().nullable(),
-  invoicePrefix: z.string().min(2).max(16),
-  gstRate: z.number().int().min(0).max(28).optional(),
-});
+const updateSettingsSchema = z.union([
+  z.object({
+    action: z.literal("rotate_kiosk_pin"),
+  }),
+  z.object({
+    upiVpa: z.string().min(3).max(128),
+    gstin: z.string().max(32).optional().nullable(),
+    invoicePrefix: z.string().min(2).max(16),
+    gstRate: z.number().int().min(0).max(28).optional(),
+  }),
+]);
 
 export async function GET() {
   try {
@@ -35,6 +41,8 @@ export async function GET() {
         gstin: tenant.gstin || "",
         gstRate: tenant.gstRate,
         invoicePrefix: tenant.invoicePrefix,
+        kioskPin: tenant.kioskPin || "123456",
+        kioskPairingVersion: tenant.kioskPairingVersion || 1,
       },
     });
   } catch (err: any) {
@@ -53,13 +61,54 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Invalid billing configuration" }, { status: 400 });
     }
 
+    if ("action" in parsed.data && parsed.data.action === "rotate_kiosk_pin") {
+      const nextPin = String(crypto.randomInt(100000, 999999));
+      const [rotated] = await db
+        .update(tenants)
+        .set({
+          kioskPin: nextPin,
+          kioskPairingVersion: sql`${tenants.kioskPairingVersion} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(eq(tenants.id, auth.tenantId))
+        .returning();
+
+      if (!rotated) {
+        return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
+      }
+
+      await db.insert(auditLog).values({
+        tenantId: auth.tenantId,
+        actorId: auth.session.userId,
+        actorName: auth.session.name,
+        actorRole: auth.session.role,
+        action: "rotate_kiosk_pin",
+        entity: "tenant",
+        entityId: auth.tenantId,
+        reason: `Rotated studio kiosk pairing PIN and invalidated older kiosk browser sessions (v${rotated.kioskPairingVersion})`,
+      });
+
+      return NextResponse.json({
+        success: true,
+        kioskPin: rotated.kioskPin,
+        kioskPairingVersion: rotated.kioskPairingVersion,
+      });
+    }
+
+    const billData = parsed.data as {
+      upiVpa: string;
+      gstin?: string | null;
+      invoicePrefix: string;
+      gstRate?: number;
+    };
+
     const [updated] = await db
       .update(tenants)
       .set({
-        upiVpa: parsed.data.upiVpa.trim(),
-        gstin: parsed.data.gstin?.trim() || null,
-        invoicePrefix: parsed.data.invoicePrefix.trim().toUpperCase(),
-        ...(parsed.data.gstRate !== undefined ? { gstRate: parsed.data.gstRate } : {}),
+        upiVpa: billData.upiVpa.trim(),
+        gstin: billData.gstin?.trim() || null,
+        invoicePrefix: billData.invoicePrefix.trim().toUpperCase(),
+        ...(billData.gstRate !== undefined ? { gstRate: billData.gstRate } : {}),
         updatedAt: new Date(),
       })
       .where(eq(tenants.id, auth.tenantId))

@@ -6,6 +6,7 @@ import {
   auditLog,
   customers,
   devices,
+  foodItems,
   invoices,
   memberships,
   outlets,
@@ -160,6 +161,8 @@ export async function GET(req: NextRequest) {
             gstRate: tenant.gstRate,
             invoicePrefix: tenant.invoicePrefix,
             foodEnabled: tenant.foodEnabled,
+            kioskPin: tenant.kioskPin,
+            kioskPairingVersion: tenant.kioskPairingVersion,
             createdAt: tenant.createdAt.toISOString(),
           },
           outlets: tenantOutlets.map((o) => ({
@@ -320,6 +323,8 @@ export async function POST(req: NextRequest) {
         ? "plan-saas-pro"
         : "plan-saas-starter";
 
+    const kioskPin = String(crypto.randomInt(100000, 999999));
+
     const [createdTenant] = await db
       .insert(tenants)
       .values({
@@ -332,6 +337,8 @@ export async function POST(req: NextRequest) {
         upiVpa: `${cleanSlug}@upi`,
         invoicePrefix: cleanSlug.slice(0, 4).toUpperCase(),
         foodEnabled: Boolean(foodEnabled),
+        kioskPin,
+        kioskPairingVersion: 1,
       })
       .returning();
 
@@ -355,21 +362,50 @@ export async function POST(req: NextRequest) {
       active: true,
     });
 
-    const tempPasswordHash = await hashPassword("owner123");
-    const emailToUse = (ownerEmail || `owner@${cleanSlug}.com`).toLowerCase();
-    await db
-      .insert(users)
-      .values({
-        tenantId,
-        outletIds: [outletId],
-        name: `${name} Owner`,
-        email: emailToUse,
-        phone: ownerPhone || "9876543210",
-        passwordHash: tempPasswordHash,
-        role: "owner",
-        active: true,
-      })
-      .onConflictDoNothing();
+    const makePass = () =>
+      `Ps07#${crypto.randomBytes(2).toString("hex").toUpperCase()}${crypto.randomInt(1000, 9999)}`;
+
+    const ownerEmailFinal = (ownerEmail || `owner@${cleanSlug}.com`).toLowerCase().trim();
+    const roleSpecs = [
+      { role: "owner", label: "Owner Console", email: ownerEmailFinal, panelUrl: "/owner" },
+      { role: "manager", label: "Shift Manager", email: `manager@${cleanSlug}.com`, panelUrl: "/owner" },
+      { role: "receptionist", label: "Reception Desk", email: `reception@${cleanSlug}.com`, panelUrl: "/reception" },
+      { role: "kitchen", label: "Kitchen Display (KDS)", email: `kitchen@${cleanSlug}.com`, panelUrl: "/kitchen" },
+    ] as const;
+
+    const provisionedAccounts: Array<{
+      role: string;
+      label: string;
+      email: string;
+      password: string;
+      panelUrl: string;
+    }> = [];
+
+    for (const spec of roleSpecs) {
+      const plainPassword = makePass();
+      const passwordHash = await hashPassword(plainPassword);
+      await db
+        .insert(users)
+        .values({
+          tenantId,
+          outletIds: [outletId],
+          name: `${name} ${spec.label}`,
+          email: spec.email,
+          phone: ownerPhone || "9876543210",
+          passwordHash,
+          role: spec.role,
+          active: true,
+        })
+        .onConflictDoNothing();
+
+      provisionedAccounts.push({
+        role: spec.role,
+        label: spec.label,
+        email: spec.email,
+        password: plainPassword,
+        panelUrl: spec.panelUrl,
+      });
+    }
 
     const typeId = crypto.randomUUID();
     await db.insert(resourceTypes).values({
@@ -383,9 +419,10 @@ export async function POST(req: NextRequest) {
     });
 
     const numTables = Math.min(20, Math.max(1, parseInt(tablesCount) || 4));
+    const kioskUrls: Array<{ tableName: string; url: string }> = [];
     for (let i = 1; i <= numTables; i++) {
       const resId = crypto.randomUUID();
-      const plainToken = `kiosk-${cleanSlug.slice(0, 20)}-${i}`;
+      const plainToken = `kiosk-${cleanSlug.slice(0, 12)}-${i}-${crypto.randomBytes(3).toString("hex")}`;
       await db.insert(resources).values({
         id: resId,
         tenantId,
@@ -404,6 +441,34 @@ export async function POST(req: NextRequest) {
         name: `Table ${i} Kiosk`,
         active: true,
       });
+      kioskUrls.push({ tableName: `Table ${i}`, url: `/kiosk/${plainToken}` });
+    }
+
+    if (Boolean(foodEnabled)) {
+      await db.insert(foodItems).values([
+        {
+          tenantId,
+          name: "Classic Cold Coffee",
+          category: "Beverages",
+          pricePaise: 12000,
+          gstRate: 5,
+          isVeg: true,
+          inStock: true,
+          prepMinutes: 5,
+          description: "House-brewed chilled iced coffee",
+        },
+        {
+          tenantId,
+          name: "Peri-Peri Loaded Fries",
+          category: "Snacks",
+          pricePaise: 16000,
+          gstRate: 5,
+          isVeg: true,
+          inStock: true,
+          prepMinutes: 8,
+          description: "Crispy fries tossed in peri-peri spice + cheese dip",
+        },
+      ]);
     }
 
     await db.insert(auditLog).values({
@@ -414,10 +479,21 @@ export async function POST(req: NextRequest) {
       action: "onboard_tenant",
       entity: "tenant",
       entityId: createdTenant.id,
-      reason: `Onboarded new gaming zone tenant '${name}' on ${planName || "Professional"}`,
+      reason: `Onboarded new gaming zone tenant '${name}' on ${planName || "Professional"} with 4 staff panels + Kiosk PIN`,
     });
 
-    return NextResponse.json({ success: true, tenant: createdTenant });
+    return NextResponse.json({
+      success: true,
+      tenant: createdTenant,
+      credentials: {
+        studioName: createdTenant.name,
+        slug: createdTenant.slug,
+        kioskPin,
+        loginUrl: "/login",
+        accounts: provisionedAccounts,
+        kioskUrls,
+      },
+    });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

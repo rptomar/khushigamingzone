@@ -24,6 +24,7 @@ import {
   walletTransactions,
 } from "./index";
 import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
+import { isKioskDeviceAuthorized } from "@/lib/auth/kiosk";
 import { formatPaise } from "@/lib/utils";
 import { computeCharge, DEFAULT_PRICING_PLANS, PricingPlanConfig } from "@/lib/domain/pricing";
 import {
@@ -77,6 +78,36 @@ export async function resolveDeviceByToken(plainToken: string) {
     .catch(() => {});
 
   return device;
+}
+
+/**
+ * Resolves a device token AND verifies the browser holds a valid signed Kiosk Pairing cookie
+ * matching the studio's current kioskPairingVersion.
+ */
+export async function resolveAuthorizedKioskDevice(plainToken: string) {
+  const device = await resolveDeviceByToken(plainToken);
+  if (!device) {
+    return { status: "not_found" as const };
+  }
+  const [tenantRow] = await db
+    .select({
+      kioskPairingVersion: tenants.kioskPairingVersion,
+      name: tenants.name,
+    })
+    .from(tenants)
+    .where(eq(tenants.id, device.tenantId))
+    .limit(1);
+
+  const requiredVersion = tenantRow?.kioskPairingVersion ?? 1;
+  const authorized = await isKioskDeviceAuthorized({
+    deviceToken: plainToken,
+    requiredPairingVersion: requiredVersion,
+  });
+
+  if (!authorized) {
+    return { status: "unpaired" as const, device, tenantName: tenantRow?.name || "Gaming Studio" };
+  }
+  return { status: "authorized" as const, device, tenantName: tenantRow?.name || "Gaming Studio" };
 }
 
 export interface ScopedResourceDTO {

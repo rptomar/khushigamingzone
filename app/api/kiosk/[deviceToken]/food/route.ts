@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getScopedDb, resolveDeviceByToken } from "@/lib/db/scoped";
+import { getScopedDb, resolveAuthorizedKioskDevice } from "@/lib/db/scoped";
+import { buildUnpairedKioskResponse } from "@/lib/auth/kiosk";
 
 const kioskFoodOrderSchema = z.object({
   sessionId: z.string().nullable().optional(),
@@ -24,13 +25,17 @@ export async function POST(
 ) {
   try {
     const { deviceToken } = await params;
-    const device = await resolveDeviceByToken(deviceToken);
-    if (!device) {
+    const authCheck = await resolveAuthorizedKioskDevice(deviceToken);
+    if (authCheck.status === "not_found") {
       return NextResponse.json(
         { error: "Kiosk device token is invalid or revoked" },
         { status: 404 }
       );
     }
+    if (authCheck.status === "unpaired") {
+      return buildUnpairedKioskResponse();
+    }
+    const device = authCheck.device;
 
     const body = await req.json();
     const parsed = kioskFoodOrderSchema.safeParse(body);

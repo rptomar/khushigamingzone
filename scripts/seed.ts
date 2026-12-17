@@ -100,6 +100,8 @@ async function runSeed() {
         gstRate: 18,
         invoicePrefix: "PS07",
         foodEnabled: true,
+        kioskPin: "123456",
+        kioskPairingVersion: 1,
         planId: "plan-saas-enterprise",
         status: "active",
       },
