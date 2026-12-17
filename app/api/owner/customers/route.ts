@@ -32,6 +32,10 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const query = (searchParams.get("q") || "").toLowerCase().trim();
+    const tier = (searchParams.get("tier") || "all").toLowerCase(); // all | vip | normal
+    const activity = (searchParams.get("filter") || "all").toLowerCase(); // all | wallet | frequent | high_spender | active_pass
+    const game = (searchParams.get("game") || "all").toLowerCase();
+    const sortBy = (searchParams.get("sort") || "spent").toLowerCase(); // spent | visits | recent
 
     const [customerRows, walletRows, membershipRows, sessionRows] = await Promise.all([
       db
@@ -67,26 +71,20 @@ export async function GET(req: NextRequest) {
       gameCountsByCust.set(s.customerId, counts);
     }
 
-    let filtered = customerRows;
-    if (query) {
-      filtered = customerRows.filter(
-        (c) =>
-          c.phone.toLowerCase().includes(query) ||
-          c.name.toLowerCase().includes(query) ||
-          (c.email && c.email.toLowerCase().includes(query))
-      );
-    }
-
-    const enriched = filtered.map((c) => {
+    const allEnriched = customerRows.map((c) => {
       const mem = membershipMap.get(c.id);
       const walletBalancePaise = walletMap.get(c.id) ?? 0;
       const isVip = !!mem || c.totalSpentPaise > 300000;
 
       const custGames = gameCountsByCust.get(c.id);
+      let preferredGameCode = "snooker";
       let preferredGame = "Snooker";
       if (custGames) {
         const topCode = Object.entries(custGames).sort((a, b) => b[1] - a[1])[0]?.[0];
-        if (topCode) preferredGame = GAME_LABELS[topCode] || topCode;
+        if (topCode) {
+          preferredGameCode = topCode;
+          preferredGame = GAME_LABELS[topCode] || topCode;
+        }
       }
 
       return {
@@ -94,10 +92,12 @@ export async function GET(req: NextRequest) {
         createdAt: c.createdAt.toISOString(),
         walletBalancePaise,
         isVip,
+        preferredGameCode,
         preferredGame,
         membership: mem
           ? {
               id: mem.id,
+              vipCode: mem.vipCode || null,
               name: mem.name,
               remainingMinutes: Math.max(0, mem.includedMinutes - mem.usedMinutes),
               endsAt: mem.endsAt.toISOString(),
@@ -106,7 +106,56 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ customers: enriched });
+    const summary = {
+      totalCount: allEnriched.length,
+      vipCount: allEnriched.filter((c) => c.isVip).length,
+      normalCount: allEnriched.filter((c) => !c.isVip).length,
+      totalLtvPaise: allEnriched.reduce((sum, c) => sum + c.totalSpentPaise, 0),
+      totalWalletPaise: allEnriched.reduce((sum, c) => sum + (c.walletBalancePaise || 0), 0),
+    };
+
+    let filtered = allEnriched;
+    if (query) {
+      filtered = filtered.filter(
+        (c) =>
+          c.phone.toLowerCase().includes(query) ||
+          c.name.toLowerCase().includes(query) ||
+          (c.email && c.email.toLowerCase().includes(query)) ||
+          (c.membership?.vipCode && c.membership.vipCode.toLowerCase().includes(query))
+      );
+    }
+
+    if (tier === "vip") {
+      filtered = filtered.filter((c) => c.isVip);
+    } else if (tier === "normal") {
+      filtered = filtered.filter((c) => !c.isVip);
+    }
+
+    if (activity === "wallet") {
+      filtered = filtered.filter((c) => (c.walletBalancePaise || 0) > 0);
+    } else if (activity === "frequent") {
+      filtered = filtered.filter((c) => c.visits >= 5);
+    } else if (activity === "high_spender") {
+      filtered = filtered.filter((c) => c.totalSpentPaise >= 500000);
+    } else if (activity === "active_pass") {
+      filtered = filtered.filter((c) => Boolean(c.membership));
+    }
+
+    if (game !== "all") {
+      filtered = filtered.filter((c) => c.preferredGameCode === game);
+    }
+
+    if (sortBy === "visits") {
+      filtered = [...filtered].sort((a, b) => b.visits - a.visits);
+    } else if (sortBy === "recent") {
+      filtered = [...filtered].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    } else {
+      filtered = [...filtered].sort((a, b) => b.totalSpentPaise - a.totalSpentPaise);
+    }
+
+    return NextResponse.json({ customers: filtered, summary });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

@@ -30,9 +30,9 @@ import {
   Wrench,
   KeyRound,
   Phone,
-  Lock,
   Coffee,
   ShieldAlert,
+  UtensilsCrossed,
 } from "lucide-react";
 
 type KioskStep = "idle" | "identify" | "plan" | "running" | "stopping" | "payment" | "success";
@@ -78,21 +78,21 @@ export default function KioskPage() {
   const [loginMode, setLoginMode] = useState<"phone" | "vip">("phone");
   const [phone, setPhone] = useState("");
   const [vipCode, setVipCode] = useState("");
-  const [hasVipOnAccount, setHasVipOnAccount] = useState(false);
   const [activeMembership, setActiveMembership] = useState<{
     id: string;
     vipCode?: string;
     name: string;
     remainingMinutes: number;
   } | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<"hourly" | "membership">("hourly");
   const [submitting, setSubmitting] = useState(false);
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [lastPaidInvoiceId, setLastPaidInvoiceId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [continuedHour, setContinuedHour] = useState<number>(0);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const breakAlertedRef = useRef<boolean>(false);
+  const hourAlertedRef = useRef<number>(0);
 
   // Sync server UTC clock offset when payload arrives
   useEffect(() => {
@@ -153,6 +153,29 @@ export default function KioskPage() {
     }
   }, [liveIsBreakOverdue, session?.status]);
 
+  // 5-minutes-before-1-hour alert (55:00 -> 59:59 of each hour cycle)
+  const currentHourNum = Math.floor(liveElapsedSeconds / 3600) + 1;
+  const cycleElapsedSec = liveElapsedSeconds % 3600;
+  const secUntilOneHour = Math.max(0, 3600 - cycleElapsedSec);
+  const isNearHourComplete =
+    session?.status === "active" &&
+    cycleElapsedSec >= 3300 &&
+    cycleElapsedSec < 3600;
+  const showOneHourPrompt = isNearHourComplete && continuedHour < currentHourNum;
+
+  useEffect(() => {
+    if (showOneHourPrompt && hourAlertedRef.current < currentHourNum) {
+      hourAlertedRef.current = currentHourNum;
+      playAlertChime();
+    }
+    if (!session || session.status !== "active") {
+      if (!session) {
+        hourAlertedRef.current = 0;
+        setContinuedHour(0);
+      }
+    }
+  }, [showOneHourPrompt, currentHourNum, session]);
+
   // Sync step with server session state
   useEffect(() => {
     if (!session || session.status === "paid") {
@@ -196,9 +219,9 @@ export default function KioskPage() {
       setLoginMode("phone");
       setPhone("");
       setVipCode("");
-      setHasVipOnAccount(false);
       setActiveMembership(null);
-      setSelectedPlan("hourly");
+      setContinuedHour(0);
+      hourAlertedRef.current = 0;
       mutate();
     }, 8000);
   };
@@ -241,15 +264,12 @@ export default function KioskPage() {
       const resData = await res.json();
       if (!res.ok) throw new Error(resData.error || "Verification failed");
 
-      setHasVipOnAccount(Boolean(resData.hasVipOnAccount));
       if (resData.mode === "vip" && resData.activeMembership) {
         setActiveMembership(resData.activeMembership);
-        setSelectedPlan("membership");
         toast.success(`VIP Pass Unlocked (${resData.activeMembership.vipCode})`);
       } else {
         setActiveMembership(null);
-        setSelectedPlan("hourly");
-        toast.success("Number confirmed! Choose your plan.");
+        toast.success("Number confirmed! Ready to start.");
       }
       setStep("plan");
     } catch (err: any) {
@@ -259,8 +279,8 @@ export default function KioskPage() {
     }
   };
 
-  // 3. Start Session
-  const handleStartSession = async () => {
+  // 3. Start Session directly from card action
+  const handleStartSession = async (planMode: "hourly" | "membership" = "hourly") => {
     setSubmitting(true);
     try {
       const res = await fetch(`/api/kiosk/${deviceToken}/start`, {
@@ -269,7 +289,7 @@ export default function KioskPage() {
         body: JSON.stringify({
           phone: loginMode === "phone" ? phone : undefined,
           vipCode: loginMode === "vip" ? vipCode.trim().toUpperCase() : undefined,
-          planName: selectedPlan === "membership" ? "VIP Membership" : "Standard Hourly",
+          planName: planMode === "membership" ? "VIP Membership" : "Standard Hourly",
         }),
       });
       const resData = await res.json();
@@ -553,121 +573,127 @@ export default function KioskPage() {
           </div>
         )}
 
-        {/* STEP 4: PLAN SELECTION */}
+        {/* STEP 4: START GAME / ORDER FOOD ITEMS (No "Choose Plan" & No Bottom Buttons) */}
         {step === "plan" && (
-          <div className="w-full max-w-xl space-y-6 animate-in zoom-in-95 duration-300">
-            <div className="text-center">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
-                Select Your Plan
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Choose pay-per-minute hourly rate or redeem an active membership.
-              </p>
+          <div className="w-full max-w-2xl space-y-6 animate-in zoom-in-95 duration-300">
+            <div className="flex items-center justify-between gap-4">
+              <button
+                type="button"
+                onClick={() => setStep("identify")}
+                className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Change {loginMode === "vip" ? "VIP ID" : "Number"}</span>
+              </button>
+              <span className="text-xs font-mono text-slate-400">
+                {activeMembership
+                  ? `VIP: ${activeMembership.vipCode}`
+                  : `+91 ${phone}`}
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Hourly Plan Option */}
-              <div
-                onClick={() => setSelectedPlan("hourly")}
-                className={`p-6 rounded-2xl border cursor-pointer transition-all ${selectedPlan === "hourly"
-                    ? "bg-violet-600/20 border-violet-500 ring-2 ring-violet-500/40 shadow-xl shadow-violet-600/20"
-                    : "bg-white/[0.04] border-white/10 hover:border-white/20"
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Standard Pay-Per-Play
-                  </span>
-                  <Clock className="w-5 h-5 text-violet-400" />
-                </div>
-                <div className="mt-4 text-3xl font-extrabold text-white font-[family-name:var(--font-mono)]">
-                  {formatPaise(resource.hourlyRatePaise)}
-                  <span className="text-sm font-normal text-slate-400">/hr</span>
-                </div>
-                <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                  Billed automatically to the second. Pay at reception when done.
-                </p>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* Card 1: Start Game (Hourly ₹300/hr or Active VIP Pass) */}
+              <div className="p-6 rounded-3xl bg-gradient-to-br from-violet-600/20 via-[#0E0E18] to-indigo-600/10 border border-violet-500/40 shadow-xl shadow-violet-600/15 flex flex-col justify-between space-y-5">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                      {activeMembership ? "VIP Pass Ready" : "Standard Pay-Per-Play"}
+                    </span>
+                    {activeMembership ? (
+                      <Crown className="w-5 h-5 text-amber-400" />
+                    ) : (
+                      <Clock className="w-5 h-5 text-violet-400" />
+                    )}
+                  </div>
 
-              {/* Membership Option */}
-              <div
-                onClick={() => {
-                  if (!activeMembership) {
-                    toast.info("Enter your VIP Unique ID to unlock VIP Pass hours.");
-                    return;
-                  }
-                  setSelectedPlan("membership");
-                }}
-                className={`p-6 rounded-2xl border transition-all ${
-                  !activeMembership
-                    ? "bg-white/[0.02] border-white/[0.06] opacity-80"
-                    : selectedPlan === "membership"
-                    ? "bg-amber-500/20 border-amber-500 ring-2 ring-amber-500/40 shadow-xl shadow-amber-500/20 cursor-pointer"
-                    : "bg-white/[0.04] border-white/10 hover:border-white/20 cursor-pointer"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                    VIP Membership Pass
-                  </span>
                   {activeMembership ? (
-                    <Crown className="w-5 h-5 text-amber-400" />
+                    <>
+                      <div className="mt-4 text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
+                        {(activeMembership.remainingMinutes / 60).toFixed(1)} hrs
+                        <span className="text-sm font-normal text-slate-400"> left</span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-300 leading-relaxed">
+                        {activeMembership.name} ({activeMembership.vipCode}) • Station Rate:{" "}
+                        {formatPaise(resource.hourlyRatePaise)}/hr
+                      </p>
+                    </>
                   ) : (
-                    <Lock className="w-5 h-5 text-slate-500" />
+                    <>
+                      <div className="mt-4 text-4xl font-extrabold text-white font-[family-name:var(--font-mono)]">
+                        {formatPaise(resource.hourlyRatePaise)}
+                        <span className="text-sm font-normal text-slate-400">/hr</span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+                        Billed automatically to the second. Pay via UPI or cash when finished.
+                      </p>
+                    </>
                   )}
                 </div>
-                <div className="mt-4 text-2xl sm:text-3xl font-extrabold text-amber-300 font-[family-name:var(--font-mono)]">
-                  {activeMembership
-                    ? `${(activeMembership.remainingMinutes / 60).toFixed(1)} hrs`
-                    : hasVipOnAccount
-                    ? "VIP ID Required"
-                    : "Locked"}
-                  <span className="text-sm font-normal text-slate-400">
-                    {activeMembership ? " remaining" : ""}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-slate-400 leading-relaxed">
-                  {activeMembership
-                    ? `${activeMembership.name} (${activeMembership.vipCode}) — deducts from your prepaid hours balance.`
-                    : hasVipOnAccount
-                    ? "VIP Pass detected on your number! Switch to VIP Unique ID login to unlock without phone misuse."
-                    : "VIP Passes require entering your Unique VIP ID on the previous screen."}
-                </p>
-                {!activeMembership && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setLoginMode("vip");
-                      setStep("identify");
-                    }}
-                    className="mt-3 text-[11px] font-bold text-amber-400 hover:underline flex items-center gap-1"
-                  >
-                    <KeyRound className="w-3 h-3" />
-                    <span>Enter VIP Unique ID instead &rarr;</span>
-                  </button>
-                )}
-              </div>
-            </div>
 
-            <div className="flex gap-3">
-              <Button
-                variant="outline"
-                size="xl"
-                onClick={() => setStep("identify")}
-                className="px-6"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </Button>
-              <Button
-                size="xl"
-                onClick={handleStartSession}
-                disabled={submitting}
-                className="flex-1 font-extrabold text-lg gap-2 shadow-2xl"
-              >
-                <Zap className="w-5 h-5" />
-                <span>{submitting ? "Starting..." : "Start Game Now"}</span>
-              </Button>
+                <div className="space-y-2">
+                  <Button
+                    size="xl"
+                    onClick={() =>
+                      handleStartSession(activeMembership ? "membership" : "hourly")
+                    }
+                    disabled={submitting}
+                    className="w-full font-extrabold text-base gap-2 shadow-xl bg-gradient-to-r from-violet-600 to-cyan-500 hover:from-violet-500 hover:to-cyan-400 text-white"
+                  >
+                    <Zap className="w-5 h-5" />
+                    <span>
+                      {submitting
+                        ? "Starting..."
+                        : activeMembership
+                        ? "Start VIP Game"
+                        : "Start Game"}
+                    </span>
+                  </Button>
+                  {activeMembership && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleStartSession("hourly")}
+                      className="w-full text-[11px] text-slate-400 hover:text-white underline pt-1"
+                    >
+                      Or Start Standard Hourly ({formatPaise(resource.hourlyRatePaise)}/hr)
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Card 2: Order Food Items */}
+              <div className="p-6 rounded-3xl bg-gradient-to-br from-amber-500/15 via-[#0E0E18] to-orange-600/10 border border-amber-500/35 shadow-xl shadow-amber-500/10 flex flex-col justify-between space-y-5">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                      Lounge Cafe &amp; Snacks
+                    </span>
+                    <UtensilsCrossed className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <div className="mt-4 text-2xl sm:text-3xl font-extrabold text-white font-[family-name:var(--font-display)]">
+                    Order Food Items
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+                    Cold beverages, snacks &amp; combos served straight to {resource.name}.
+                  </p>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xl"
+                  onClick={() =>
+                    toast.info("Order Food Items menu is launching soon! Please ask reception for refreshments.", {
+                      duration: 5000,
+                    })
+                  }
+                  className="w-full font-extrabold text-base gap-2 border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200"
+                >
+                  <UtensilsCrossed className="w-5 h-5" />
+                  <span>Order Food Items</span>
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -911,6 +937,49 @@ export default function KioskPage() {
           </div>
         )}
       </main>
+
+      {/* 5-Minutes-Before-1-Hour Prompt Modal (Continue or End Game) */}
+      {showOneHourPrompt && !confirmStopOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <GlowCard className="max-w-md w-full p-6 text-center space-y-4 border-amber-500/50 shadow-2xl shadow-amber-500/20">
+            <div className="w-16 h-16 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mx-auto animate-pulse">
+              <Clock className="w-8 h-8 text-amber-400" />
+            </div>
+            <div className="space-y-1">
+              <span className="text-[11px] font-mono uppercase tracking-widest text-amber-300 font-bold">
+                Hour {currentHourNum} Completing Soon
+              </span>
+              <h3 className="text-xl font-extrabold text-white">
+                {currentHourNum} Hour Almost Complete!
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Only <span className="font-mono font-bold text-amber-300">{formatCountdown(secUntilOneHour)}</span> remaining before your {currentHourNum}-hour session completes. Would you like to continue playing or end the game now?
+              </p>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button
+                size="lg"
+                onClick={() => {
+                  setContinuedHour(currentHourNum);
+                  toast.success("Continuing game! Enjoy your session.");
+                }}
+                className="flex-1 font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+              >
+                Continue Game
+              </Button>
+              <Button
+                variant="destructive"
+                size="lg"
+                onClick={handleRequestStop}
+                disabled={submitting}
+                className="flex-1 font-bold"
+              >
+                End Game
+              </Button>
+            </div>
+          </GlowCard>
+        </div>
+      )}
 
       {/* Confirmation Modal for Ending Session */}
       {confirmStopOpen && (

@@ -1,16 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import {
   db,
   auditLog,
+  customers,
   devices,
+  invoices,
+  memberships,
   outlets,
   payments,
   resources,
   resourceTypes,
   saasPlans,
   saasSubscriptions,
+  sessions,
   tenants,
   users,
 } from "@/lib/db";
@@ -31,20 +35,118 @@ export async function GET(req: NextRequest) {
     // Read-only isolated tenant inspector (does not mutate browser session cookie!)
     if (inspectTenantId) {
       const scoped = getScopedDb(inspectTenantId);
-      const [tenant, tenantResources, recentAlerts, tenantPayments] = await Promise.all([
+      const [
+        tenant,
+        tenantResources,
+        recentAlerts,
+        tenantPayments,
+        tenantOutlets,
+        tenantTypes,
+        tenantUsers,
+        tenantCustomers,
+        tenantMemberships,
+        tenantInvoices,
+        tenantSessions,
+      ] = await Promise.all([
         scoped.getTenant(),
         scoped.getResources(),
         scoped.getAlerts(false),
         db.select().from(payments).where(eq(payments.tenantId, inspectTenantId)),
+        db.select().from(outlets).where(eq(outlets.tenantId, inspectTenantId)),
+        db.select().from(resourceTypes).where(eq(resourceTypes.tenantId, inspectTenantId)),
+        db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            phone: users.phone,
+            role: users.role,
+            active: users.active,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .where(eq(users.tenantId, inspectTenantId)),
+        db
+          .select()
+          .from(customers)
+          .where(eq(customers.tenantId, inspectTenantId))
+          .orderBy(desc(customers.totalSpentPaise)),
+        db.select().from(memberships).where(eq(memberships.tenantId, inspectTenantId)),
+        db.select().from(invoices).where(eq(invoices.tenantId, inspectTenantId)),
+        db
+          .select()
+          .from(sessions)
+          .where(eq(sessions.tenantId, inspectTenantId))
+          .orderBy(desc(sessions.createdAt)),
       ]);
 
       if (!tenant) {
         return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
       }
 
-      const totalRevenuePaise = tenantPayments
-        .filter((p) => p.status === "completed")
+      const now = new Date();
+      const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const completedPayments = tenantPayments.filter((p) => p.status === "completed");
+      const totalRevenuePaise = completedPayments.reduce((sum, p) => sum + p.amountPaise, 0);
+      const todayRevenuePaise = completedPayments
+        .filter((p) => p.createdAt.getTime() >= todayStartMs)
         .reduce((sum, p) => sum + p.amountPaise, 0);
+      const cashRevenuePaise = completedPayments
+        .filter((p) => p.method === "cash")
+        .reduce((sum, p) => sum + p.amountPaise, 0);
+      const upiRevenuePaise = completedPayments
+        .filter((p) => p.method === "upi")
+        .reduce((sum, p) => sum + p.amountPaise, 0);
+      const otherRevenuePaise = Math.max(
+        0,
+        totalRevenuePaise - cashRevenuePaise - upiRevenuePaise
+      );
+
+      const resMap = new Map(tenantResources.map((r) => [r.id, r]));
+      const custMap = new Map(tenantCustomers.map((c) => [c.id, c]));
+
+      // Compute game category breakdown across tables & sessions
+      const gameStatsMap = new Map<
+        string,
+        { code: string; name: string; tablesCount: number; sessionsCount: number; revenuePaise: number }
+      >();
+      for (const gt of tenantTypes) {
+        gameStatsMap.set(gt.code, {
+          code: gt.code,
+          name: gt.name,
+          tablesCount: 0,
+          sessionsCount: 0,
+          revenuePaise: 0,
+        });
+      }
+      for (const r of tenantResources) {
+        const entry = gameStatsMap.get(r.typeCode) || {
+          code: r.typeCode,
+          name: r.typeCode.replace("_", " ").toUpperCase(),
+          tablesCount: 0,
+          sessionsCount: 0,
+          revenuePaise: 0,
+        };
+        entry.tablesCount += 1;
+        gameStatsMap.set(r.typeCode, entry);
+      }
+      for (const s of tenantSessions) {
+        const res = resMap.get(s.resourceId);
+        const code = res?.typeCode || "other";
+        const entry = gameStatsMap.get(code) || {
+          code,
+          name: code.replace("_", " ").toUpperCase(),
+          tablesCount: 0,
+          sessionsCount: 0,
+          revenuePaise: 0,
+        };
+        entry.sessionsCount += 1;
+        entry.revenuePaise += s.amountPaise || 0;
+        gameStatsMap.set(code, entry);
+      }
+
+      const unpaidInvoices = tenantInvoices.filter((inv) => inv.status === "issued");
+      const outstandingPaise = unpaidInvoices.reduce((sum, inv) => sum + inv.totalPaise, 0);
 
       return NextResponse.json({
         inspection: {
@@ -54,11 +156,65 @@ export async function GET(req: NextRequest) {
             slug: tenant.slug,
             status: tenant.status,
             upiVpa: tenant.upiVpa,
+            gstin: tenant.gstin,
+            gstRate: tenant.gstRate,
             invoicePrefix: tenant.invoicePrefix,
+            createdAt: tenant.createdAt.toISOString(),
           },
+          outlets: tenantOutlets.map((o) => ({
+            id: o.id,
+            name: o.name,
+            address: o.address,
+            phone: o.phone,
+            active: o.active,
+          })),
           resources: tenantResources,
+          games: Array.from(gameStatsMap.values()),
+          users: tenantUsers.map((u) => ({
+            ...u,
+            createdAt: u.createdAt.toISOString(),
+          })),
+          customers: tenantCustomers.slice(0, 30).map((c) => ({
+            id: c.id,
+            name: c.name,
+            phone: c.phone,
+            email: c.email,
+            visits: c.visits,
+            totalSpentPaise: c.totalSpentPaise,
+          })),
+          customersTotalCount: tenantCustomers.length,
+          memberships: tenantMemberships.map((m) => ({
+            id: m.id,
+            vipCode: m.vipCode,
+            name: m.name,
+            status: m.status,
+            remainingMinutes: Math.max(0, m.includedMinutes - m.usedMinutes),
+            endsAt: m.endsAt.toISOString(),
+          })),
+          recentSessions: tenantSessions.slice(0, 15).map((s) => ({
+            id: s.id,
+            tableName: resMap.get(s.resourceId)?.name || "Station",
+            customerName: custMap.get(s.customerId)?.name || "Guest",
+            customerPhone: custMap.get(s.customerId)?.phone || "",
+            status: s.status,
+            startedBy: s.startedBy,
+            amountPaise: s.amountPaise,
+            startedAt: s.startedAt.toISOString(),
+          })),
+          alerts: recentAlerts.slice(0, 10),
           unresolvedAlertsCount: recentAlerts.length,
           totalRevenuePaise,
+          todayRevenuePaise,
+          cashRevenuePaise,
+          upiRevenuePaise,
+          otherRevenuePaise,
+          totalInvoicesCount: tenantInvoices.length,
+          unpaidInvoicesCount: unpaidInvoices.length,
+          outstandingPaise,
+          totalSessionsCount: tenantSessions.length,
+          activeSessionsCount: tenantSessions.filter(
+            (s) => s.status === "active" || s.status === "paused" || s.status === "stopping"
+          ).length,
         },
       });
     }

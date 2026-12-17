@@ -76,6 +76,7 @@ export default function ReceptionBoardPage() {
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const hourWarnedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (data?.serverTimeMs) {
       setClockOffsetMs(data.serverTimeMs - Date.now());
@@ -85,6 +86,35 @@ export default function ReceptionBoardPage() {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // Notify Reception when any active table enters the final 5 mins of 1 hour (55:00-59:59)
+  useEffect(() => {
+    for (const table of tables) {
+      if (table.status !== "running" || !table.session || table.session.status !== "active") {
+        continue;
+      }
+      const el = computeLiveElapsedSeconds({
+        startedAt: table.session.startedAt,
+        status: table.session.status,
+        serverElapsedSeconds: table.elapsedSeconds,
+        pausedTotalSec: table.session.pausedTotalSec,
+        lastPausedAt: table.session.lastPausedAt,
+        effectivePausedSec: table.effectivePausedSec,
+        nowMs,
+        clockOffsetMs,
+      });
+      const hrNum = Math.floor(el / 3600) + 1;
+      const cycle = el % 3600;
+      const key = `${table.session.id}:${hrNum}`;
+      if (cycle >= 3300 && cycle < 3600 && !hourWarnedRef.current.has(key)) {
+        hourWarnedRef.current.add(key);
+        if (soundEnabled) playAlertChime();
+        toast.info(`${table.name}: ${hrNum} hour completing in under 5 minutes!`, {
+          duration: 6000,
+        });
+      }
+    }
+  }, [tables, nowMs, clockOffsetMs, soundEnabled]);
 
   // Sound cue on new stop request
   useEffect(() => {
@@ -498,6 +528,14 @@ export default function ReceptionBoardPage() {
                   status: table.session.status,
                 })
               : 0;
+            const cycleSec = liveElapsed % 3600;
+            const isNearHourComplete =
+              isRunning &&
+              table.session?.status === "active" &&
+              cycleSec >= 3300 &&
+              cycleSec < 3600;
+            const secRemainingInHour = Math.max(0, 3600 - cycleSec);
+            const completingHourNum = Math.floor(liveElapsed / 3600) + 1;
 
             return (
               <div
@@ -553,6 +591,16 @@ export default function ReceptionBoardPage() {
                               ? "OVERTIME"
                               : formatCountdown(table.breakRemainingSeconds ?? 600)}
                           </span>
+                        </div>
+                      )}
+
+                      {isNearHourComplete && (
+                        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-mono flex items-center justify-between bg-amber-500/15 text-amber-200 border border-amber-500/40 animate-pulse font-bold">
+                          <span className="flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-400" />
+                            <span>{completingHourNum}h Completing Soon</span>
+                          </span>
+                          <span>{formatCountdown(secRemainingInHour)} left</span>
                         </div>
                       )}
                     </div>

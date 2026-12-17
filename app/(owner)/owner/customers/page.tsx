@@ -17,6 +17,7 @@ import {
   Gamepad2,
   Calendar,
   Sparkles,
+  Filter,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,20 +32,38 @@ import { toast } from "sonner";
 
 export default function CustomersPage() {
   const [search, setSearch] = useState("");
+  const [tierFilter, setTierFilter] = useState<"all" | "vip" | "normal">("all");
+  const [activityFilter, setActivityFilter] = useState<string>("all");
+  const [gameFilter, setGameFilter] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<"spent" | "visits" | "recent">("spent");
   const [topUpModalOpen, setTopUpModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
   const [topUpAmountRupees, setTopUpAmountRupees] = useState<number>(1000);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const { data, isLoading, mutate } = useLive<{ customers: any[] }>(
-    `/api/owner/customers?q=${encodeURIComponent(search)}`,
-    { refreshInterval: 5000 }
-  );
+  const apiUrl = `/api/owner/customers?q=${encodeURIComponent(
+    search
+  )}&tier=${tierFilter}&filter=${activityFilter}&game=${gameFilter}&sort=${sortBy}`;
+
+  const { data, isLoading, mutate } = useLive<{
+    customers: any[];
+    summary?: {
+      totalCount: number;
+      vipCount: number;
+      normalCount: number;
+      totalLtvPaise: number;
+      totalWalletPaise: number;
+    };
+  }>(apiUrl, { refreshInterval: 5000 });
 
   const customers = data?.customers || [];
-  const vipCount = customers.filter((c) => c.isVip).length;
-  const totalLtvPaise = customers.reduce((sum, c) => sum + c.totalSpentPaise, 0);
-  const totalWalletPaise = customers.reduce((sum, c) => sum + (c.walletBalancePaise || 0), 0);
+  const summary = data?.summary || {
+    totalCount: customers.length,
+    vipCount: customers.filter((c) => c.isVip).length,
+    normalCount: customers.filter((c) => !c.isVip).length,
+    totalLtvPaise: customers.reduce((sum, c) => sum + c.totalSpentPaise, 0),
+    totalWalletPaise: customers.reduce((sum, c) => sum + (c.walletBalancePaise || 0), 0),
+  };
 
   const handleOpenTopUp = (customer: any) => {
     setSelectedCustomer(customer);
@@ -107,23 +126,25 @@ export default function CustomersPage() {
         <div className="p-5 rounded-2xl bg-[#0E0E18] border border-white/[0.08]">
           <div className="text-xs text-slate-400 mb-1">Total Registered Gamers</div>
           <div className="text-2xl sm:text-3xl font-black font-mono text-white">
-            {customers.length}
+            {summary.totalCount}
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">Verified via mobile OTP</p>
+          <p className="text-[11px] text-slate-500 mt-2">Registered lounge players</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-[#0E0E18] border border-white/[0.08]">
           <div className="text-xs text-slate-400 mb-1">VIP & Pass Holders</div>
           <div className="text-2xl sm:text-3xl font-black font-mono text-amber-400">
-            {vipCount}
+            {summary.vipCount}
           </div>
-          <p className="text-[11px] text-slate-500 mt-2">Active package subscribers</p>
+          <p className="text-[11px] text-slate-500 mt-2">
+            Normal Users: <span className="font-mono text-slate-300">{summary.normalCount}</span>
+          </p>
         </div>
 
         <div className="p-5 rounded-2xl bg-[#0E0E18] border border-white/[0.08]">
           <div className="text-xs text-slate-400 mb-1">Customer LTV (Total Spend)</div>
           <div className="text-2xl sm:text-3xl font-black font-mono text-emerald-400">
-            {formatPaise(totalLtvPaise)}
+            {formatPaise(summary.totalLtvPaise)}
           </div>
           <p className="text-[11px] text-slate-500 mt-2">Combined player gross value</p>
         </div>
@@ -131,21 +152,134 @@ export default function CustomersPage() {
         <div className="p-5 rounded-2xl bg-[#0E0E18] border border-white/[0.08]">
           <div className="text-xs text-slate-400 mb-1">Prepaid Wallet Float</div>
           <div className="text-2xl sm:text-3xl font-black font-mono text-cyan-400">
-            {formatPaise(totalWalletPaise)}
+            {formatPaise(summary.totalWalletPaise)}
           </div>
           <p className="text-[11px] text-slate-500 mt-2">Held in player store credit</p>
         </div>
       </div>
 
-      {/* Search Input */}
-      <div className="relative bg-[#0E0E18] p-3 rounded-2xl border border-white/[0.08]">
-        <Search className="w-4 h-4 text-slate-400 absolute left-6 top-1/2 -translate-y-1/2" />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by customer phone (+91), name, or email..."
-          className="pl-10 bg-black/40 border-white/10 text-xs h-9 text-white placeholder:text-slate-500 rounded-xl"
-        />
+      {/* Search & Multi-Filter Bar */}
+      <div className="bg-[#0E0E18] p-4 rounded-2xl border border-white/[0.08] space-y-3">
+        <div className="flex flex-col lg:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by phone (+91), name, email, or VIP ID (e.g. PS07-VIP-1001)..."
+              className="pl-10 bg-black/40 border-white/10 text-xs h-9 text-white placeholder:text-slate-500 rounded-xl"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Tier Pills: All / VIP / Normal */}
+            <div className="inline-flex p-1 rounded-xl bg-black/40 border border-white/10 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setTierFilter("all")}
+                className={`px-3 py-1 rounded-lg transition-colors ${
+                  tierFilter === "all"
+                    ? "bg-violet-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                All ({summary.totalCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTierFilter("vip")}
+                className={`px-3 py-1 rounded-lg flex items-center gap-1 transition-colors ${
+                  tierFilter === "vip"
+                    ? "bg-amber-500 text-black"
+                    : "text-slate-400 hover:text-amber-300"
+                }`}
+              >
+                <Crown className="w-3 h-3" />
+                <span>VIP Users ({summary.vipCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTierFilter("normal")}
+                className={`px-3 py-1 rounded-lg transition-colors ${
+                  tierFilter === "normal"
+                    ? "bg-cyan-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Normal Users ({summary.normalCount})
+              </button>
+            </div>
+
+            <select
+              value={gameFilter}
+              onChange={(e) => setGameFilter(e.target.value)}
+              aria-label="Filter by Preferred Game"
+              className="h-9 rounded-xl bg-black/40 border border-white/10 px-3 text-xs text-slate-200 focus:outline-none focus:border-violet-500"
+            >
+              <option value="all" className="bg-[#0E0E18]">All Games</option>
+              <option value="snooker" className="bg-[#0E0E18]">Snooker</option>
+              <option value="pool" className="bg-[#0E0E18]">8-Ball Pool</option>
+              <option value="ps5" className="bg-[#0E0E18]">PS5 Lounge</option>
+              <option value="table_tennis" className="bg-[#0E0E18]">Table Tennis</option>
+              <option value="carrom" className="bg-[#0E0E18]">Carrom</option>
+              <option value="arcade" className="bg-[#0E0E18]">Arcade</option>
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              aria-label="Sort Customers"
+              className="h-9 rounded-xl bg-black/40 border border-white/10 px-3 text-xs text-slate-200 focus:outline-none focus:border-violet-500"
+            >
+              <option value="spent" className="bg-[#0E0E18]">Sort: Highest Spend</option>
+              <option value="visits" className="bg-[#0E0E18]">Sort: Most Visits</option>
+              <option value="recent" className="bg-[#0E0E18]">Sort: Newest First</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Common Activity Filters */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06] text-[11px]">
+          <span className="text-slate-400 flex items-center gap-1 mr-1">
+            <Filter className="w-3 h-3 text-violet-400" />
+            Quick Filters:
+          </span>
+          {[
+            { id: "all", label: "All Players" },
+            { id: "active_pass", label: "Active VIP Pass" },
+            { id: "wallet", label: "Has Wallet Credit" },
+            { id: "frequent", label: "Frequent (5+ Visits)" },
+            { id: "high_spender", label: "High Spenders (₹5,000+)" },
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setActivityFilter(pill.id)}
+              className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
+                activityFilter === pill.id
+                  ? "bg-violet-600/25 border-violet-500 text-violet-200"
+                  : "bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
+          {(tierFilter !== "all" || activityFilter !== "all" || gameFilter !== "all" || search) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setTierFilter("all");
+                setActivityFilter("all");
+                setGameFilter("all");
+                setSortBy("spent");
+              }}
+              className="ml-auto text-rose-400 hover:underline font-semibold"
+            >
+              Reset Filters
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Customers List Table */}
@@ -192,15 +326,20 @@ export default function CustomersPage() {
                       {c.membership ? (
                         <div>
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                            <Sparkles className="w-3 h-3" /> VIP Member
+                            <Sparkles className="w-3 h-3" /> VIP Pass
                           </span>
-                          <div className="text-[10px] text-slate-400 mt-1">
-                            {Math.round(c.membership.remainingMinutes / 60)}h remaining
+                          <div className="text-[10px] text-slate-400 mt-1 font-mono">
+                            {c.membership.vipCode ? `${c.membership.vipCode} • ` : ""}
+                            {Math.round(c.membership.remainingMinutes / 60)}h left
                           </div>
                         </div>
+                      ) : c.isVip ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                          <Crown className="w-3 h-3" /> VIP Spender
+                        </span>
                       ) : (
                         <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.04] text-slate-400 border border-white/[0.08]">
-                          Regular Player
+                          Normal User
                         </span>
                       )}
                     </td>

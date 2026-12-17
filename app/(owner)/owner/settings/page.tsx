@@ -20,6 +20,9 @@ import {
   Tablet,
   Gamepad2,
   Wrench,
+  Pencil,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 
 export default function OwnerSettingsPage() {
@@ -31,6 +34,17 @@ export default function OwnerSettingsPage() {
   const [newTableType, setNewTableType] = useState<string>("snooker");
   const [newTableRate, setNewTableRate] = useState<string>("300");
   const [dialogOpen, setDialogOpen] = useState(false);
+
+  // Edit / Delete Table dialog states
+  const [editingResource, setEditingResource] = useState<any | null>(null);
+  const [editTableName, setEditTableName] = useState("");
+  const [editTableType, setEditTableType] = useState("snooker");
+  const [editTableRate, setEditTableRate] = useState("300");
+  const [editTableStatus, setEditTableStatus] = useState("available");
+  const [savingTableEdit, setSavingTableEdit] = useState(false);
+
+  const [deletingResource, setDeletingResource] = useState<any | null>(null);
+  const [isDeletingTable, setIsDeletingTable] = useState(false);
 
   // Active QR preview dialog
   const [qrModalData, setQrModalData] = useState<{ url: string; qr: string; name: string } | null>(null);
@@ -126,6 +140,68 @@ export default function OwnerSettingsPage() {
       fetchSettingsData();
     } catch (err: any) {
       toast.error(err.message || "Failed to update station status");
+    }
+  };
+
+  const openEditTable = (resObj: any) => {
+    setEditingResource(resObj);
+    setEditTableName(resObj.name);
+    setEditTableType(resObj.typeCode || "snooker");
+    setEditTableRate(String(Math.round((resObj.hourlyRatePaise || 30000) / 100)));
+    setEditTableStatus(
+      resObj.status === "maintenance" ? "maintenance" : "available"
+    );
+  };
+
+  const handleSaveTableEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingResource) return;
+    setSavingTableEdit(true);
+    try {
+      const res = await fetch("/api/resources", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingResource.id,
+          name: editTableName,
+          typeCode: editTableType,
+          hourlyRatePaise: Math.round(parseFloat(editTableRate) * 100),
+          status:
+            editingResource.status === "available" ||
+            editingResource.status === "maintenance"
+              ? editTableStatus
+              : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to update table");
+      toast.success(`Updated '${editTableName}'!`);
+      setEditingResource(null);
+      fetchSettingsData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update table");
+    } finally {
+      setSavingTableEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteTable = async () => {
+    if (!deletingResource) return;
+    setIsDeletingTable(true);
+    try {
+      const res = await fetch(
+        `/api/resources?id=${encodeURIComponent(deletingResource.id)}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to delete table");
+      toast.success(`Deleted '${deletingResource.name}'`);
+      setDeletingResource(null);
+      fetchSettingsData();
+    } catch (err: any) {
+      toast.error(err.message || "Could not delete table");
+    } finally {
+      setIsDeletingTable(false);
     }
   };
 
@@ -283,17 +359,36 @@ export default function OwnerSettingsPage() {
                   <span className="text-slate-400 font-mono truncate">
                     Token: {res.deviceToken}
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditTable(res)}
+                      className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium"
+                      title="Edit Table Name, Category or Hourly Rate"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
                     {(res.status === "available" || res.status === "maintenance") && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleMaintenance(res)}
-                        className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
-                        title={res.status === "maintenance" ? "Restore to Available" : "Set Maintenance Mode"}
-                      >
-                        <Wrench className="w-3.5 h-3.5" />
-                        <span>{res.status === "maintenance" ? "Restore" : "Maint."}</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMaintenance(res)}
+                          className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                          title={res.status === "maintenance" ? "Restore to Available" : "Set Maintenance Mode"}
+                        >
+                          <Wrench className="w-3.5 h-3.5" />
+                          <span>{res.status === "maintenance" ? "Restore" : "Maint."}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingResource(res)}
+                          className="text-rose-400 hover:text-rose-300 flex items-center gap-1 font-medium"
+                          title="Delete Table"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -301,7 +396,7 @@ export default function OwnerSettingsPage() {
                       className="text-violet-400 hover:text-violet-300 flex items-center gap-1 font-semibold"
                     >
                       <QrCode className="w-3.5 h-3.5" />
-                      <span>View QR</span>
+                      <span>QR</span>
                     </button>
                   </div>
                 </div>
@@ -536,6 +631,129 @@ export default function OwnerSettingsPage() {
                     <ExternalLink className="w-3.5 h-3.5" />
                   </Button>
                 </a>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Edit Existing Table Modal */}
+      {editingResource && (
+        <Dialog open={!!editingResource} onOpenChange={(o) => !o && setEditingResource(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Edit Table / Station</DialogTitle>
+            </DialogHeader>
+            <form onSubmit={handleSaveTableEdit} className="space-y-4 mt-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Table / Station Name
+                </label>
+                <Input
+                  value={editTableName}
+                  onChange={(e) => setEditTableName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Game Type
+                  </label>
+                  <select
+                    value={editTableType}
+                    onChange={(e) => setEditTableType(e.target.value)}
+                    className="w-full h-11 rounded-xl bg-white/[0.05] border border-white/10 px-3 text-sm text-white focus:outline-none"
+                  >
+                    <option value="snooker" className="bg-[#0E0E18]">Snooker</option>
+                    <option value="pool" className="bg-[#0E0E18]">Pool</option>
+                    <option value="ps5" className="bg-[#0E0E18]">PlayStation 5</option>
+                    <option value="table_tennis" className="bg-[#0E0E18]">Table Tennis</option>
+                    <option value="carrom" className="bg-[#0E0E18]">Carrom</option>
+                    <option value="arcade" className="bg-[#0E0E18]">Arcade</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Hourly Rate (₹)
+                  </label>
+                  <Input
+                    type="number"
+                    min="10"
+                    value={editTableRate}
+                    onChange={(e) => setEditTableRate(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              {(editingResource.status === "available" ||
+                editingResource.status === "maintenance") && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Operational Status
+                  </label>
+                  <select
+                    value={editTableStatus}
+                    onChange={(e) => setEditTableStatus(e.target.value)}
+                    className="w-full h-11 rounded-xl bg-white/[0.05] border border-white/10 px-3 text-sm text-white focus:outline-none"
+                  >
+                    <option value="available" className="bg-[#0E0E18]">Available</option>
+                    <option value="maintenance" className="bg-[#0E0E18]">Under Maintenance</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingResource(null)}
+                  className="flex-1"
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={savingTableEdit} className="flex-1 font-bold">
+                  {savingTableEdit ? "Saving..." : "Save Changes"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Confirm Delete Table Modal */}
+      {deletingResource && (
+        <Dialog open={!!deletingResource} onOpenChange={(o) => !o && setDeletingResource(null)}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-rose-400">
+                <AlertTriangle className="w-5 h-5" />
+                <span>Delete Table?</span>
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 text-xs text-slate-300 pt-1">
+              <p>
+                Are you sure you want to delete <strong className="text-white">{deletingResource.name}</strong>? Its kiosk screen (<span className="font-mono text-violet-300">{deletingResource.deviceToken}</span>) will be deactivated, while past financial invoices remain safely preserved.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setDeletingResource(null)}
+                  className="flex-1"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={isDeletingTable}
+                  onClick={handleConfirmDeleteTable}
+                  className="flex-1 font-bold"
+                >
+                  {isDeletingTable ? "Deleting..." : "Yes, Delete Table"}
+                </Button>
               </div>
             </div>
           </DialogContent>

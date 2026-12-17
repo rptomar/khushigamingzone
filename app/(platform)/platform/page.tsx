@@ -19,6 +19,11 @@ import {
   Sparkles,
   CheckCircle2,
   UserCheck,
+  Users,
+  Gamepad2,
+  Crown,
+  AlertTriangle,
+  MapPin,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +42,7 @@ export default function PlatformResellerPage() {
   const [inspectModalOpen, setInspectModalOpen] = useState(false);
   const [inspectData, setInspectData] = useState<any | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectTab, setInspectTab] = useState<"overview" | "tables" | "games" | "users" | "customers">("overview");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // New Tenant Form State
@@ -96,6 +102,7 @@ export default function PlatformResellerPage() {
   const handleImpersonate = async (tenant: any) => {
     setInspectModalOpen(true);
     setInspectLoading(true);
+    setInspectTab("overview");
     setInspectData(null);
     try {
       const res = await fetch(
@@ -511,75 +518,359 @@ export default function PlatformResellerPage() {
 
       {/* Isolated Remote Tenant Telemetry Inspector Modal */}
       <Dialog open={inspectModalOpen} onOpenChange={setInspectModalOpen}>
-        <DialogContent className="bg-[#0E0E18] border border-white/10 text-white max-w-2xl">
+        <DialogContent className="bg-[#0E0E18] border border-white/10 text-white max-w-4xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Building2 className="w-5 h-5 text-cyan-400" />
-              Remote Tenant Inspector (Read-Only Scoped View)
+              Remote Studio Inspector — Complete Tenant Data
             </DialogTitle>
           </DialogHeader>
 
           {inspectLoading ? (
             <div className="py-12 flex flex-col items-center gap-3 text-xs text-slate-400">
               <RefreshCw className="w-5 h-5 text-cyan-400 animate-spin" />
-              <span>Querying tenant telemetry from Neon Postgres...</span>
+              <span>Querying studio tables, games, staff users &amp; revenue from Neon Postgres...</span>
             </div>
           ) : inspectData ? (
             <div className="space-y-4 text-xs">
-              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+              {/* Top Studio Identity & Revenue Banner */}
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <div className="text-base font-bold text-white">{inspectData.tenant.name}</div>
-                  <div className="text-[11px] font-mono text-cyan-400">
-                    app.ps07gaming.com/{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[10px] uppercase text-slate-400">Recorded Revenue</div>
-                  <div className="text-lg font-black font-mono text-emerald-400">
-                    {formatPaise(inspectData.totalRevenuePaise || 0)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
-                  <div className="text-slate-400">Stations</div>
-                  <div className="text-xl font-bold font-mono text-white">
-                    {inspectData.resources.length}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
-                  <div className="text-slate-400">Active Play</div>
-                  <div className="text-xl font-bold font-mono text-cyan-400">
-                    {inspectData.resources.filter((r: any) => r.status !== "available").length}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
-                  <div className="text-slate-400">Open Alerts</div>
-                  <div className="text-xl font-bold font-mono text-rose-400">
-                    {inspectData.unresolvedAlertsCount}
-                  </div>
-                </div>
-              </div>
-
-              <div className="max-h-60 overflow-y-auto space-y-2">
-                {inspectData.resources.map((r: any) => (
-                  <div
-                    key={r.id}
-                    className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="font-semibold text-white">{r.name}</div>
-                      <div className="text-[10px] font-mono text-slate-500">
-                        {r.typeCode.toUpperCase()} • {formatPaise(r.hourlyRatePaise)}/hr • Kiosk: {r.deviceToken}
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white/[0.06] text-slate-300">
-                      {r.status}
+                  <div className="flex items-center gap-2">
+                    <span className="text-base font-extrabold text-white">{inspectData.tenant.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        inspectData.tenant.status === "active"
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-rose-500/15 text-rose-400"
+                      }`}
+                    >
+                      {inspectData.tenant.status}
                     </span>
                   </div>
+                  <div className="text-[11px] font-mono text-cyan-400 mt-0.5">
+                    /{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa || "N/A"} • Prefix: {inspectData.tenant.invoicePrefix || "PS07"} • GST: {inspectData.tenant.gstRate ?? 18}%
+                  </div>
+                  {inspectData.tenant.gstin && (
+                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                      GSTIN: {inspectData.tenant.gstin}
+                    </div>
+                  )}
+                </div>
+
+                <div className="text-right">
+                  <div className="text-[10px] uppercase text-slate-400">Total Studio Revenue</div>
+                  <div className="text-2xl font-black font-mono text-emerald-400">
+                    {formatPaise(inspectData.totalRevenuePaise || 0)}
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-400">
+                    Today: <span className="text-cyan-300">{formatPaise(inspectData.todayRevenuePaise || 0)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Tables</div>
+                  <div className="text-lg font-bold font-mono text-white">
+                    {inspectData.resources?.length || 0}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Active Games</div>
+                  <div className="text-lg font-bold font-mono text-cyan-400">
+                    {inspectData.activeSessionsCount || 0}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Total Sessions</div>
+                  <div className="text-lg font-bold font-mono text-violet-300">
+                    {inspectData.totalSessionsCount || 0}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Staff Users</div>
+                  <div className="text-lg font-bold font-mono text-white">
+                    {inspectData.users?.length || 0}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Gamers / VIP</div>
+                  <div className="text-lg font-bold font-mono text-amber-300">
+                    {inspectData.customersTotalCount || 0} / {inspectData.memberships?.length || 0}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-slate-400">Open Alerts</div>
+                  <div className="text-lg font-bold font-mono text-rose-400">
+                    {inspectData.unresolvedAlertsCount || 0}
+                  </div>
+                </div>
+              </div>
+
+              {/* Inspector Tabs */}
+              <div className="flex flex-wrap gap-1.5 border-b border-white/[0.08] pb-2">
+                {[
+                  { id: "overview", label: "Revenue & Activity" },
+                  { id: "tables", label: `Tables (${inspectData.resources?.length || 0})` },
+                  { id: "games", label: `Games (${inspectData.games?.length || 0})` },
+                  { id: "users", label: `Users & Staff (${inspectData.users?.length || 0})` },
+                  { id: "customers", label: `Customers & VIP (${inspectData.customersTotalCount || 0})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setInspectTab(t.id as any)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                      inspectTab === t.id
+                        ? "bg-cyan-600 text-white"
+                        : "bg-white/[0.04] text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
                 ))}
               </div>
+
+              {/* TAB 1: REVENUE & ACTIVITY */}
+              {inspectTab === "overview" && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+                      <div className="text-[10px] text-slate-400 uppercase">UPI Collection</div>
+                      <div className="text-base font-bold font-mono text-cyan-400 mt-1">
+                        {formatPaise(inspectData.upiRevenuePaise || 0)}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+                      <div className="text-[10px] text-slate-400 uppercase">Cash Collection</div>
+                      <div className="text-base font-bold font-mono text-amber-400 mt-1">
+                        {formatPaise(inspectData.cashRevenuePaise || 0)}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+                      <div className="text-[10px] text-slate-400 uppercase">
+                        Unpaid Invoices ({inspectData.unpaidInvoicesCount || 0} / {inspectData.totalInvoicesCount || 0})
+                      </div>
+                      <div className="text-base font-bold font-mono text-rose-400 mt-1">
+                        {formatPaise(inspectData.outstandingPaise || 0)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Outlets */}
+                  {inspectData.outlets?.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Outlets &amp; Branches ({inspectData.outlets.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {inspectData.outlets.map((o: any) => (
+                          <div key={o.id} className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+                            <div className="font-bold text-white">{o.name}</div>
+                            <div className="text-[11px] text-slate-400">{o.address || "Main Outlet"} • {o.phone || "N/A"}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Alerts & Recent Sessions */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Active Alerts ({inspectData.alerts?.length || 0})</span>
+                      </div>
+                      <div className="max-h-48 overflow-y-auto space-y-1.5">
+                        {(!inspectData.alerts || inspectData.alerts.length === 0) ? (
+                          <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-emerald-400 text-[11px]">
+                            Zero unresolved anti-theft alerts.
+                          </div>
+                        ) : (
+                          inspectData.alerts.map((a: any) => (
+                            <div key={a.id} className="p-2.5 rounded-xl bg-rose-950/20 border border-rose-500/30">
+                              <div className="text-[10px] font-mono uppercase text-rose-300 font-bold">
+                                {a.severity} • {a.type}
+                              </div>
+                              <div className="text-[11px] text-slate-200 mt-0.5">{a.message}</div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold text-slate-300">Recent Sessions</div>
+                      <div className="max-h-48 overflow-y-auto space-y-1.5">
+                        {(!inspectData.recentSessions || inspectData.recentSessions.length === 0) ? (
+                          <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] text-slate-400 text-[11px]">
+                            No sessions recorded yet.
+                          </div>
+                        ) : (
+                          inspectData.recentSessions.map((s: any) => (
+                            <div key={s.id} className="p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between">
+                              <div>
+                                <div className="font-semibold text-white">{s.tableName}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {s.customerName} (+91 {s.customerPhone}) • {s.status}
+                                </div>
+                              </div>
+                              <div className="text-right font-mono">
+                                <div className="text-emerald-400 font-bold">{formatPaise(s.amountPaise || 0)}</div>
+                                <div className="text-[9px] text-slate-500 uppercase">{s.startedBy}</div>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: TABLES */}
+              {inspectTab === "tables" && (
+                <div className="max-h-72 overflow-y-auto space-y-2">
+                  {inspectData.resources.map((r: any) => (
+                    <div
+                      key={r.id}
+                      className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">{r.name}</div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          Game: {r.typeCode.toUpperCase()} • Rate: {formatPaise(r.hourlyRatePaise)}/hr • Kiosk: /kiosk/{r.deviceToken}
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white/[0.06] text-slate-300">
+                        {r.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* TAB 3: GAMES BREAKDOWN */}
+              {inspectTab === "games" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto">
+                  {(!inspectData.games || inspectData.games.length === 0) ? (
+                    <div className="col-span-2 p-6 text-center text-slate-400">No game categories configured.</div>
+                  ) : (
+                    inspectData.games.map((g: any) => (
+                      <div key={g.code} className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.08] flex items-center justify-between">
+                        <div>
+                          <div className="font-bold text-white flex items-center gap-1.5">
+                            <Gamepad2 className="w-3.5 h-3.5 text-violet-400" />
+                            <span>{g.name}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 mt-1">
+                            {g.tablesCount} table(s) • {g.sessionsCount} session(s)
+                          </div>
+                        </div>
+                        <div className="font-mono font-bold text-emerald-400 text-sm">
+                          {formatPaise(g.revenuePaise || 0)}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: USERS & STAFF */}
+              {inspectTab === "users" && (
+                <div className="max-h-72 overflow-y-auto space-y-2">
+                  {(!inspectData.users || inspectData.users.length === 0) ? (
+                    <div className="p-6 text-center text-slate-400">No staff users found for this studio.</div>
+                  ) : (
+                    inspectData.users.map((u: any) => (
+                      <div
+                        key={u.id}
+                        className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-bold text-white flex items-center gap-2">
+                            <Users className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>{u.name}</span>
+                            <span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[10px] font-mono uppercase">
+                              {u.role}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 mt-1">
+                            Email: {u.email} • Phone: {u.phone || "N/A"}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              u.active ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
+                            }`}
+                          >
+                            {u.active ? "Active" : "Inactive"}
+                          </span>
+                          <div className="text-[10px] text-slate-500 mt-1">
+                            Joined {new Date(u.createdAt).toLocaleDateString("en-IN")}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* TAB 5: CUSTOMERS & VIP PASSES */}
+              {inspectTab === "customers" && (
+                <div className="space-y-3 max-h-72 overflow-y-auto">
+                  {inspectData.memberships?.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                        <Crown className="w-3.5 h-3.5" />
+                        <span>VIP Passes ({inspectData.memberships.length})</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {inspectData.memberships.map((m: any) => (
+                          <div key={m.id} className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex justify-between">
+                            <div>
+                              <div className="font-mono font-bold text-amber-300">{m.vipCode || "VIP"}</div>
+                              <div className="text-[10px] text-slate-300">{m.name}</div>
+                            </div>
+                            <div className="text-right font-mono text-[11px] text-white">
+                              {(m.remainingMinutes / 60).toFixed(1)}h left
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-slate-300">
+                      Registered Customers ({inspectData.customersTotalCount || 0})
+                    </div>
+                    {(!inspectData.customers || inspectData.customers.length === 0) ? (
+                      <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-slate-400">
+                        No customers registered in this studio yet.
+                      </div>
+                    ) : (
+                      inspectData.customers.map((c: any) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between">
+                          <div>
+                            <div className="font-bold text-white">{c.name}</div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              +91 {c.phone} • {c.visits} visit(s)
+                            </div>
+                          </div>
+                          <div className="font-mono font-bold text-emerald-400">
+                            {formatPaise(c.totalSpentPaise || 0)}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : null}
         </DialogContent>
