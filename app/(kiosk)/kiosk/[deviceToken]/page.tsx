@@ -107,6 +107,8 @@ export default function KioskPage() {
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const breakAlertedRef = useRef<boolean>(false);
   const hourAlertedRef = useRef<number>(0);
+  const hourOverdueAlertedRef = useRef<number>(0);
+  const [continuingHourBusy, setContinuingHourBusy] = useState(false);
 
   // Sync server UTC clock offset when payload arrives
   useEffect(() => {
@@ -167,28 +169,75 @@ export default function KioskPage() {
     }
   }, [liveIsBreakOverdue, session?.status]);
 
-  // 5-minutes-before-1-hour alert (55:00 -> 59:59 of each hour cycle)
-  const currentHourNum = Math.floor(liveElapsedSeconds / 3600) + 1;
-  const cycleElapsedSec = liveElapsedSeconds % 3600;
-  const secUntilOneHour = Math.max(0, 3600 - cycleElapsedSec);
+  // 5-minutes-before-1-hour warning AND post-hour-completion overdue alert
+  const serverAckHours = Number(session?.acknowledgedHours ?? 0);
+  const acknowledgedHours = Math.max(
+    continuedHour,
+    Number.isFinite(serverAckHours) ? serverAckHours : 0
+  );
+  const targetHourNum = acknowledgedHours + 1;
+  const targetSeconds = targetHourNum * 3600;
+  const secUntilOneHour = Math.max(0, targetSeconds - liveElapsedSeconds);
+  const overdueBySec = Math.max(0, liveElapsedSeconds - targetSeconds);
   const isNearHourComplete =
     session?.status === "active" &&
-    cycleElapsedSec >= 3300 &&
-    cycleElapsedSec < 3600;
-  const showOneHourPrompt = isNearHourComplete && continuedHour < currentHourNum;
+    liveElapsedSeconds >= targetSeconds - 300 &&
+    liveElapsedSeconds < targetSeconds;
+  const isHourOverdue =
+    session?.status === "active" && liveElapsedSeconds >= targetSeconds;
+  const showOneHourPrompt = isNearHourComplete || isHourOverdue;
 
   useEffect(() => {
-    if (showOneHourPrompt && hourAlertedRef.current < currentHourNum) {
-      hourAlertedRef.current = currentHourNum;
+    if (isNearHourComplete && hourAlertedRef.current < targetHourNum) {
+      hourAlertedRef.current = targetHourNum;
       playAlertChime();
     }
-    if (!session || session.status !== "active") {
-      if (!session) {
-        hourAlertedRef.current = 0;
-        setContinuedHour(0);
-      }
+    if (isHourOverdue && hourOverdueAlertedRef.current < targetHourNum) {
+      hourOverdueAlertedRef.current = targetHourNum;
+      playAlertChime();
+      toast.warning(
+        `Your ${targetHourNum} hour is completed! Please choose Continue or End Session.`,
+        { duration: 7000 }
+      );
     }
-  }, [showOneHourPrompt, currentHourNum, session]);
+    if (!session) {
+      hourAlertedRef.current = 0;
+      hourOverdueAlertedRef.current = 0;
+      setContinuedHour(0);
+    }
+  }, [isNearHourComplete, isHourOverdue, targetHourNum, session]);
+
+  // Repeat alert sound on kiosk every 12 seconds once 1 hour is completed until user chooses Continue or End
+  useEffect(() => {
+    if (!isHourOverdue || confirmStopOpen) return;
+    const timer = setInterval(() => {
+      playAlertChime();
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [isHourOverdue, confirmStopOpen]);
+
+  const handleContinueHour = async () => {
+    const nextAckHour = Math.max(targetHourNum, Math.floor(liveElapsedSeconds / 3600));
+    setContinuingHourBusy(true);
+    try {
+      const res = await fetch(`/api/kiosk/${deviceToken}/continue-hour`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hourNumber: nextAckHour }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Failed to confirm continuation");
+      }
+      setContinuedHour(nextAckHour);
+      toast.success("Continuing game! Enjoy your session.");
+      await mutate();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not confirm continuation");
+    } finally {
+      setContinuingHourBusy(false);
+    }
+  };
 
   // Sync step with server session state
   useEffect(() => {
@@ -1176,40 +1225,74 @@ export default function KioskPage() {
         )}
       </main>
 
-      {/* 5-Minutes-Before-1-Hour Prompt Modal (Continue or End Game) */}
+      {/* 5-Minutes-Before-1-Hour & Hour-Completed Prompt Modal (Continue or End Game) */}
       {showOneHourPrompt && !confirmStopOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <GlowCard className="max-w-md w-full p-6 text-center space-y-4 border-amber-500/50 shadow-2xl shadow-amber-500/20">
-            <div className="w-16 h-16 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mx-auto animate-pulse">
-              <Clock className="w-8 h-8 text-amber-400" />
+          <GlowCard
+            className={`max-w-md w-full p-6 text-center space-y-4 shadow-2xl ${
+              isHourOverdue
+                ? "border-rose-500/70 shadow-rose-500/25"
+                : "border-amber-500/50 shadow-amber-500/20"
+            }`}
+          >
+            <div
+              className={`w-16 h-16 rounded-full border flex items-center justify-center mx-auto animate-pulse ${
+                isHourOverdue
+                  ? "bg-rose-500/20 border-rose-500/50"
+                  : "bg-amber-500/15 border-amber-500/40"
+              }`}
+            >
+              <Clock className={`w-8 h-8 ${isHourOverdue ? "text-rose-400" : "text-amber-400"}`} />
             </div>
-            <div className="space-y-1">
-              <span className="text-[11px] font-mono uppercase tracking-widest text-amber-300 font-bold">
-                Hour {currentHourNum} Completing Soon
+            <div className="space-y-1.5">
+              <span
+                className={`text-[11px] font-mono uppercase tracking-widest font-bold ${
+                  isHourOverdue ? "text-rose-300" : "text-amber-300"
+                }`}
+              >
+                {isHourOverdue
+                  ? `Hour ${targetHourNum} Completed • +${formatCountdown(overdueBySec)} Elapsed`
+                  : `Hour ${targetHourNum} Completing Soon`}
               </span>
               <h3 className="text-xl font-extrabold text-white">
-                {currentHourNum} Hour Almost Complete!
+                {isHourOverdue
+                  ? `Your ${targetHourNum} Hour is Completed!`
+                  : `${targetHourNum} Hour Almost Complete!`}
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Only <span className="font-mono font-bold text-amber-300">{formatCountdown(secUntilOneHour)}</span> remaining before your {currentHourNum}-hour session completes. Would you like to continue playing or end the game now?
+                {isHourOverdue ? (
+                  <>
+                    Your {targetHourNum}-hour session finished{" "}
+                    <span className="font-mono font-bold text-rose-300">
+                      {formatCountdown(overdueBySec)}
+                    </span>{" "}
+                    ago. Do you want to continue playing or end the session now?
+                  </>
+                ) : (
+                  <>
+                    Only{" "}
+                    <span className="font-mono font-bold text-amber-300">
+                      {formatCountdown(secUntilOneHour)}
+                    </span>{" "}
+                    remaining before your {targetHourNum}-hour session completes. Would you like to continue playing or end the game now?
+                  </>
+                )}
               </p>
             </div>
             <div className="flex gap-3 pt-2">
               <Button
                 size="lg"
-                onClick={() => {
-                  setContinuedHour(currentHourNum);
-                  toast.success("Continuing game! Enjoy your session.");
-                }}
+                onClick={handleContinueHour}
+                disabled={continuingHourBusy || submitting}
                 className="flex-1 font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
               >
-                Continue Game
+                {continuingHourBusy ? "Confirming..." : "Continue Game"}
               </Button>
               <Button
                 variant="destructive"
                 size="lg"
                 onClick={handleRequestStop}
-                disabled={submitting}
+                disabled={submitting || continuingHourBusy}
                 className="flex-1 font-bold"
               >
                 End Game

@@ -50,6 +50,12 @@ export function hashDeviceToken(plainToken: string): string {
   return crypto.createHash("sha256").update(plainToken).digest("hex");
 }
 
+export function parseAcknowledgedHours(notes?: string | null): number {
+  if (!notes) return 0;
+  const m = notes.match(/\[ACK_HR:(\d+)\]/);
+  return m ? Math.max(0, parseInt(m[1], 10) || 0) : 0;
+}
+
 /**
  * Resolves tenantId and resourceId strictly from a hashed kiosk device token.
  * Updates lastSeenAt heartbeat timestamp.
@@ -144,6 +150,7 @@ export interface ScopedSessionDTO {
   amountPaise: number;
   stopRequestedAt: string | null;
   stopConfirmedAt: string | null;
+  acknowledgedHours: number;
   notes: string | null;
   createdAt: string;
 }
@@ -506,6 +513,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         amountPaise: r.amountPaise,
         stopRequestedAt: r.stopRequestedAt ? r.stopRequestedAt.toISOString() : null,
         stopConfirmedAt: r.stopConfirmedAt ? r.stopConfirmedAt.toISOString() : null,
+        acknowledgedHours: parseAcknowledgedHours(r.notes),
         notes: r.notes,
         createdAt: r.createdAt.toISOString(),
       }));
@@ -566,6 +574,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         amountPaise: r.amountPaise,
         stopRequestedAt: r.stopRequestedAt ? r.stopRequestedAt.toISOString() : null,
         stopConfirmedAt: r.stopConfirmedAt ? r.stopConfirmedAt.toISOString() : null,
+        acknowledgedHours: parseAcknowledgedHours(r.notes),
         notes: r.notes,
         createdAt: r.createdAt.toISOString(),
       };
@@ -1033,6 +1042,62 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
 
       const updated = await this.getSessionById(sessionId);
       if (!updated) throw new Error("Session not found after update");
+      return updated;
+    },
+
+    /**
+     * Records that the gamer (at kiosk) or reception explicitly chose to continue past Hour N,
+     * silencing the 55-min / 1h+ recurring alert until Hour N+1's 55-minute mark.
+     */
+    async acknowledgeSessionHour(params: {
+      sessionId: string;
+      hourNumber?: number;
+      actorRole?: string;
+      actorId?: string;
+      actorName?: string;
+    }): Promise<ScopedSessionDTO> {
+      const session = await this.getSessionById(params.sessionId);
+      if (!session) throw new Error("Session not found");
+
+      const now = new Date();
+      const elapsedSec = Math.max(
+        0,
+        Math.floor((now.getTime() - new Date(session.startedAt).getTime()) / 1000) -
+          Math.min(MAX_BREAK_SECONDS, session.pausedTotalSec)
+      );
+      // At 55m-59m (e.g. 3300s-3599s) or 1h+ (3600s+), acknowledging covers at least floor((elapsed+300)/3600)
+      const derivedHour = Math.max(1, Math.floor((elapsedSec + 300) / 3600));
+      const targetHour = Math.max(
+        session.acknowledgedHours || 0,
+        params.hourNumber || derivedHour,
+        derivedHour
+      );
+
+      const cleanedNotes = (session.notes || "")
+        .replace(/\s*•?\s*\[ACK_HR:\d+\]/g, "")
+        .trim();
+      const nextNotes = cleanedNotes
+        ? `${cleanedNotes} • [ACK_HR:${targetHour}]`
+        : `[ACK_HR:${targetHour}]`;
+
+      await db
+        .update(sessions)
+        .set({ notes: nextNotes, updatedAt: now })
+        .where(and(eq(sessions.tenantId, tenantId), eq(sessions.id, session.id)));
+
+      await db.insert(sessionEvents).values({
+        tenantId,
+        sessionId: session.id,
+        eventType: "override",
+        actorRole: params.actorRole || "customer",
+        actorId: params.actorId || session.customerId,
+        actorName: params.actorName || session.customerName,
+        reason: `Confirmed continuing session past Hour ${targetHour}`,
+        createdAt: now,
+      });
+
+      const updated = await this.getSessionById(session.id);
+      if (!updated) throw new Error("Failed to reload session");
       return updated;
     },
 

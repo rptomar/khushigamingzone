@@ -49,7 +49,13 @@ export async function middleware(request: NextRequest) {
     }
 
     if (pathname.startsWith("/kitchen")) {
-      if (role !== "super_admin" && role !== "owner" && role !== "manager" && role !== "kitchen") {
+      if (
+        role !== "super_admin" &&
+        role !== "owner" &&
+        role !== "manager" &&
+        role !== "receptionist" &&
+        role !== "kitchen"
+      ) {
         return NextResponse.redirect(new URL("/reception", request.url));
       }
     }

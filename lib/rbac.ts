@@ -128,6 +128,7 @@ export function canAccessPath(role: Role, pathname: string): boolean {
     return (
       role === "owner" ||
       role === "manager" ||
+      role === "receptionist" ||
       role === "kitchen"
     );
   }

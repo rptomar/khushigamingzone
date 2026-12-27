@@ -18,9 +18,9 @@ export default async function KitchenLayout({
     session.role !== "super_admin" &&
     session.role !== "owner" &&
     session.role !== "manager" &&
+    session.role !== "receptionist" &&
     session.role !== "kitchen"
   ) {
-    if (session.role === "receptionist") redirect("/reception");
     redirect("/login?from=/kitchen");
   }
 

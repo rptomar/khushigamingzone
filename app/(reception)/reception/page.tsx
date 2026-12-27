@@ -81,6 +81,8 @@ export default function ReceptionBoardPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const hourWarnedRef = useRef<Set<string>>(new Set());
+  const hourOverdueNotifiedRef = useRef<Set<string>>(new Set());
+  const [continuingHourSessionId, setContinuingHourSessionId] = useState<string | null>(null);
   useEffect(() => {
     if (data?.serverTimeMs) {
       setClockOffsetMs(data.serverTimeMs - Date.now());
@@ -91,7 +93,28 @@ export default function ReceptionBoardPage() {
     return () => clearInterval(t);
   }, []);
 
-  // Notify Reception when any active table enters the final 5 mins of 1 hour (55:00-59:59)
+  const handleReceptionContinueHour = async (sessionId: string, hourNumber: number, tableName: string) => {
+    setContinuingHourSessionId(sessionId);
+    try {
+      const res = await fetch("/api/reception/continue-hour", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, hourNumber }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Failed to acknowledge hour");
+      }
+      toast.success(`${tableName}: Continued for next hour`);
+      await mutate();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update hour status");
+    } finally {
+      setContinuingHourSessionId(null);
+    }
+  };
+
+  // Notify Reception when any active table enters final 5 mins (55:00-59:59) OR crosses 60+ mins without Continue/End action
   useEffect(() => {
     for (const table of tables) {
       if (table.status !== "running" || !table.session || table.session.status !== "active") {
@@ -107,18 +130,67 @@ export default function ReceptionBoardPage() {
         nowMs,
         clockOffsetMs,
       });
-      const hrNum = Math.floor(el / 3600) + 1;
-      const cycle = el % 3600;
-      const key = `${table.session.id}:${hrNum}`;
-      if (cycle >= 3300 && cycle < 3600 && !hourWarnedRef.current.has(key)) {
-        hourWarnedRef.current.add(key);
+      const ackHours = Number(table.session?.acknowledgedHours ?? 0);
+      const targetHourNum = (Number.isFinite(ackHours) ? ackHours : 0) + 1;
+      const targetSec = targetHourNum * 3600;
+      const warnKey = `${table.session.id}:${targetHourNum}:warn`;
+      const overdueKey = `${table.session.id}:${targetHourNum}:overdue`;
+
+      if (el >= targetSec - 300 && el < targetSec && !hourWarnedRef.current.has(warnKey)) {
+        hourWarnedRef.current.add(warnKey);
         if (soundEnabled) playAlertChime();
-        toast.info(`${table.name}: ${hrNum} hour completing in under 5 minutes!`, {
+        toast.info(`${table.name}: ${targetHourNum} hour completing in under 5 minutes!`, {
           duration: 6000,
         });
       }
+
+      if (el >= targetSec && !hourOverdueNotifiedRef.current.has(overdueKey)) {
+        hourOverdueNotifiedRef.current.add(overdueKey);
+        if (soundEnabled) playAlertChime();
+        toast.error(
+          `${table.name}: ${targetHourNum} hour COMPLETED! Waiting for customer Continue or End action.`,
+          { duration: 8000 }
+        );
+      }
     }
   }, [tables, nowMs, clockOffsetMs, soundEnabled]);
+
+  const hourOverdueTables = tables
+    .map((table) => {
+      if (table.status !== "running" || table.session?.status !== "active") return null;
+      const el = computeLiveElapsedSeconds({
+        startedAt: table.session.startedAt,
+        status: table.session.status,
+        serverElapsedSeconds: table.elapsedSeconds,
+        pausedTotalSec: table.session.pausedTotalSec,
+        lastPausedAt: table.session.lastPausedAt,
+        effectivePausedSec: table.effectivePausedSec,
+        nowMs,
+        clockOffsetMs,
+      });
+      const ackHours = Number(table.session?.acknowledgedHours ?? 0);
+      const targetHourNum = (Number.isFinite(ackHours) ? ackHours : 0) + 1;
+      const targetSec = targetHourNum * 3600;
+      if (el < targetSec) return null;
+      return {
+        table,
+        targetHourNum,
+        nextAckHour: Math.max(targetHourNum, Math.floor(el / 3600)),
+        overdueBySec: Math.max(0, el - targetSec),
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  const hasHourOverdueTable = hourOverdueTables.length > 0;
+
+  // Repeat alert chime on Reception every 12 seconds while any table has an unacknowledged completed hour
+  useEffect(() => {
+    if (!hasHourOverdueTable || !soundEnabled) return;
+    const timer = setInterval(() => {
+      playAlertChime();
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [hasHourOverdueTable, soundEnabled]);
 
   // Sound cue on new stop request
   useEffect(() => {
@@ -368,7 +440,7 @@ export default function ReceptionBoardPage() {
 
           {/* Kitchen KDS Shortcut (shown when Food System is active) */}
           {data?.foodEnabled && (
-            <Link href="/kitchen">
+            <a href="/kitchen">
               <Button
                 variant="outline"
                 size="sm"
@@ -382,7 +454,7 @@ export default function ReceptionBoardPage() {
                   </span>
                 )}
               </Button>
-            </Link>
+            </a>
           )}
 
           {/* Owner Dashboard Shortcut */}
@@ -445,6 +517,49 @@ export default function ReceptionBoardPage() {
             <span>
               {summary.breakOverdueCount} paused table(s) exceeded the 10-minute free break limit — overtime billing resumed automatically.
             </span>
+          </div>
+        </div>
+      )}
+
+      {hourOverdueTables.length > 0 && (
+        <div className="w-full bg-gradient-to-r from-rose-700 via-rose-600 to-amber-700 text-white font-bold px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+            <Clock className="w-4 h-4 shrink-0 animate-bounce" />
+            <span>
+              HOUR COMPLETED • NO CUSTOMER ACTION:{" "}
+              {hourOverdueTables
+                .map((item) => `${item.table.name} (${item.targetHourNum}h +${formatCountdown(item.overdueBySec)})`)
+                .join(", ")}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {hourOverdueTables.map((item) => (
+              <div key={item.table.id} className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  disabled={continuingHourSessionId === item.table.currentSessionId}
+                  onClick={() =>
+                    handleReceptionContinueHour(
+                      item.table.currentSessionId,
+                      item.nextAckHour,
+                      item.table.name
+                    )
+                  }
+                  className="h-7 px-2.5 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white"
+                >
+                  Continue {item.table.name}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={confirmingSessionId === item.table.currentSessionId}
+                  onClick={() => handleConfirmStop(item.table.currentSessionId, item.table.name)}
+                  className="h-7 px-2.5 text-[11px] font-bold bg-slate-950 hover:bg-slate-900 text-white"
+                >
+                  Stop &amp; Bill
+                </Button>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -574,14 +689,21 @@ export default function ReceptionBoardPage() {
                   status: table.session.status,
                 })
               : 0;
-            const cycleSec = liveElapsed % 3600;
+            const ackHours = Number(table.session?.acknowledgedHours ?? 0);
+            const completingHourNum = (Number.isFinite(ackHours) ? ackHours : 0) + 1;
+            const targetSec = completingHourNum * 3600;
             const isNearHourComplete =
               isRunning &&
               table.session?.status === "active" &&
-              cycleSec >= 3300 &&
-              cycleSec < 3600;
-            const secRemainingInHour = Math.max(0, 3600 - cycleSec);
-            const completingHourNum = Math.floor(liveElapsed / 3600) + 1;
+              liveElapsed >= targetSec - 300 &&
+              liveElapsed < targetSec;
+            const isHourOverdue =
+              isRunning &&
+              table.session?.status === "active" &&
+              liveElapsed >= targetSec;
+            const secRemainingInHour = Math.max(0, targetSec - liveElapsed);
+            const overdueBySec = Math.max(0, liveElapsed - targetSec);
+            const nextAckHour = Math.max(completingHourNum, Math.floor(liveElapsed / 3600));
 
             return (
               <div
@@ -647,6 +769,45 @@ export default function ReceptionBoardPage() {
                             <span>{completingHourNum}h Completing Soon</span>
                           </span>
                           <span>{formatCountdown(secRemainingInHour)} left</span>
+                        </div>
+                      )}
+
+                      {isHourOverdue && (
+                        <div className="mt-1.5 px-2.5 py-2 rounded-lg text-[11px] font-mono space-y-1.5 bg-rose-500/20 text-rose-200 border border-rose-500/60 animate-pulse font-bold">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1 text-rose-300">
+                              <Clock className="w-3.5 h-3.5 text-rose-400" />
+                              <span>Hour {completingHourNum} Completed • No Action</span>
+                            </span>
+                            <span>+{formatCountdown(overdueBySec)}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              disabled={continuingHourSessionId === table.currentSessionId}
+                              onClick={() =>
+                                handleReceptionContinueHour(
+                                  table.currentSessionId,
+                                  nextAckHour,
+                                  table.name
+                                )
+                              }
+                              className="h-6 px-2 text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex-1"
+                            >
+                              {continuingHourSessionId === table.currentSessionId
+                                ? "Saving..."
+                                : "Continue"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={confirmingSessionId === table.currentSessionId}
+                              onClick={() => handleConfirmStop(table.currentSessionId, table.name)}
+                              className="h-6 px-2 text-[10px] font-bold flex-1"
+                            >
+                              End &amp; Bill
+                            </Button>
+                          </div>
                         </div>
                       )}
                     </div>

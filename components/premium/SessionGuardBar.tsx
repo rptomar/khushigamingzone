@@ -19,7 +19,7 @@ const PANEL_ALLOWED_ROLES: Record<"reception" | "owner" | "platform" | "kitchen"
   reception: ["super_admin", "owner", "manager", "receptionist"],
   owner: ["super_admin", "owner", "manager"],
   platform: ["super_admin", "reseller"],
-  kitchen: ["super_admin", "owner", "manager", "kitchen"],
+  kitchen: ["super_admin", "owner", "manager", "receptionist", "kitchen"],
 };
 
 const ROLE_HOME: Record<string, { label: string; href: string }> = {
@@ -171,18 +171,18 @@ export function SessionGuardBar({
             </p>
 
             <div className="flex items-center gap-2 pt-1">
-              <Link href={`/login?from=/${expectedPanel}`} className="flex-1">
+              <a href={`/login?from=/${expectedPanel}`} className="flex-1">
                 <Button size="sm" className="w-full text-xs font-bold">
                   Switch / Sign In
                 </Button>
-              </Link>
+              </a>
               {isRoleMismatch && home && (
-                <Link href={home.href} className="flex-1">
+                <a href={home.href} className="flex-1">
                   <Button variant="outline" size="sm" className="w-full text-xs gap-1.5">
                     <span>Go to {home.label}</span>
                     <ExternalLink className="w-3 h-3" />
                   </Button>
-                </Link>
+                </a>
               )}
             </div>
           </div>
