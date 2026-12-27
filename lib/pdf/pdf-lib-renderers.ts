@@ -43,14 +43,21 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
 
-  // Dark luxury background
+  // Crisp white general-invoice paper background
   page.drawRectangle({
     x: 0,
     y: 0,
     width,
     height,
-    color: rgb(0.051, 0.055, 0.082), // #0D0E15
+    color: rgb(1, 1, 1), // #FFFFFF
   });
+
+  const black = rgb(0.05, 0.07, 0.12); // #0D121F
+  const darkText = rgb(0.12, 0.16, 0.23); // #1E293B
+  const mutedText = rgb(0.35, 0.4, 0.48); // #59667A
+  const borderCol = rgb(0.82, 0.85, 0.9); // #D1D9E6
+  const cardBg = rgb(0.97, 0.98, 0.99); // #F7FAFC
+  const headerBg = rgb(0.93, 0.95, 0.98); // #EDF2FA
 
   const margin = 36;
   const contentWidth = width - margin * 2;
@@ -62,15 +69,15 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     y,
     size: 19,
     font: fontBold,
-    color: rgb(0.545, 0.361, 0.965), // #8B5CF6
+    color: black,
   });
 
-  page.drawText(safePdfText(`${data.outletName} - Smart Gaming Arena OS`), {
+  page.drawText(safePdfText(`${data.outletName} - Tax Invoice`), {
     x: margin,
     y: y - 16,
     size: 9,
     font: fontRegular,
-    color: rgb(0.58, 0.639, 0.722),
+    color: mutedText,
   });
 
   if (data.gstin) {
@@ -79,7 +86,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: y - 29,
       size: 8.5,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: darkText,
     });
   }
   if (data.upiVpa) {
@@ -88,7 +95,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: y - 41,
       size: 8.5,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: darkText,
     });
   }
 
@@ -100,9 +107,9 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   };
 
   const isPaid = data.status === "paid";
-  rightDraw("TAX INVOICE", y, 16, fontBold, rgb(1, 1, 1));
-  rightDraw(`#${data.invoiceNo}`, y - 16, 11, fontBold, rgb(0.22, 0.741, 0.973));
-  rightDraw(`Issued: ${data.issueDate}`, y - 29, 8.5, fontRegular, rgb(0.58, 0.639, 0.722));
+  rightDraw("TAX INVOICE", y, 16, fontBold, black);
+  rightDraw(`#${data.invoiceNo}`, y - 16, 11, fontBold, darkText);
+  rightDraw(`Issued: ${data.issueDate}`, y - 29, 8.5, fontRegular, mutedText);
 
   const badgeText = isPaid ? `PAID (${data.paymentMethod.toUpperCase()})` : "AWAITING PAYMENT";
   const badgeW = fontBold.widthOfTextAtSize(badgeText, 8) + 14;
@@ -111,14 +118,16 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     y: y - 49,
     width: badgeW,
     height: 16,
-    color: isPaid ? rgb(0.024, 0.373, 0.275) : rgb(0.471, 0.208, 0.059),
+    color: isPaid ? rgb(0.86, 0.96, 0.9) : rgb(0.99, 0.94, 0.8),
+    borderWidth: 1,
+    borderColor: isPaid ? rgb(0.1, 0.55, 0.35) : rgb(0.75, 0.45, 0.05),
   });
   page.drawText(badgeText, {
     x: width - margin - badgeW + 7,
     y: y - 44,
     size: 8,
     font: fontBold,
-    color: isPaid ? rgb(0.204, 0.827, 0.6) : rgb(0.984, 0.749, 0.141),
+    color: isPaid ? rgb(0.02, 0.4, 0.22) : rgb(0.65, 0.32, 0.02),
   });
 
   // Divider
@@ -126,8 +135,8 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   page.drawLine({
     start: { x: margin, y },
     end: { x: width - margin, y },
-    thickness: 1,
-    color: rgb(0.165, 0.176, 0.239),
+    thickness: 1.2,
+    color: borderCol,
   });
 
   // 3-Column Info Card
@@ -138,9 +147,9 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     y: y - infoBoxHeight,
     width: contentWidth,
     height: infoBoxHeight,
-    color: rgb(0.086, 0.094, 0.141),
+    color: cardBg,
     borderWidth: 1,
-    borderColor: rgb(0.137, 0.149, 0.212),
+    borderColor: borderCol,
   });
 
   const colW = contentWidth / 3;
@@ -151,28 +160,28 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: y - 16,
       size: 7.5,
       font: fontBold,
-      color: rgb(0.392, 0.455, 0.545),
+      color: mutedText,
     });
     page.drawText(safePdfText(main).slice(0, 26), {
       x: cx,
       y: y - 31,
       size: 10,
       font: fontBold,
-      color: rgb(0.945, 0.961, 0.976),
+      color: black,
     });
     page.drawText(safePdfText(sub1).slice(0, 30), {
       x: cx,
       y: y - 44,
       size: 8,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: darkText,
     });
     page.drawText(safePdfText(sub2).slice(0, 30), {
       x: cx,
       y: y - 56,
       size: 8,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: mutedText,
     });
   };
 
@@ -180,9 +189,9 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   const mins = data.durationMinutes % 60;
   const formattedDuration = hours > 0 ? `${hours}h ${mins}m` : `${mins} mins`;
 
-  drawCol(0, "Customer Details", `+91 ${data.customerPhone}`, data.customerName || "Guest Gamer", "Kiosk Verified Player");
-  drawCol(1, "Station / Table", data.tableName, data.resourceTypeName.toUpperCase(), "Touch Kiosk Station");
-  drawCol(2, "Session Times", `${formattedDuration} played`, `Start: ${data.startedAt}`, `End: ${data.endedAt}`);
+  drawCol(0, "Customer Details", `+91 ${data.customerPhone}`, data.customerName || "Guest Gamer", "Verified Customer");
+  drawCol(1, "Station / Order Type", data.tableName, data.resourceTypeName.toUpperCase(), data.outletName);
+  drawCol(2, "Session / Time", `${formattedDuration}`, `Start: ${data.startedAt}`, `End: ${data.endedAt}`);
 
   // Line Items Table
   y -= infoBoxHeight + 24;
@@ -191,30 +200,32 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     y: y - 24,
     width: contentWidth,
     height: 24,
-    color: rgb(0.118, 0.133, 0.208),
+    color: headerBg,
+    borderWidth: 1,
+    borderColor: borderCol,
   });
   page.drawText("ITEM / GAME DESCRIPTION", {
     x: margin + 12,
     y: y - 15,
     size: 8,
     font: fontBold,
-    color: rgb(0.58, 0.639, 0.722),
+    color: black,
   });
   page.drawText("RATE / QTY", {
     x: margin + 250,
     y: y - 15,
     size: 8,
     font: fontBold,
-    color: rgb(0.58, 0.639, 0.722),
+    color: black,
   });
   page.drawText("TAX / TIME", {
     x: margin + 370,
     y: y - 15,
     size: 8,
     font: fontBold,
-    color: rgb(0.58, 0.639, 0.722),
+    color: black,
   });
-  rightDraw("AMOUNT (INR)", y - 15, 8, fontBold, rgb(0.58, 0.639, 0.722));
+  rightDraw("AMOUNT (INR)", y - 15, 8, fontBold, black);
 
   const gamingSub =
     data.gamingSubtotalPaise !== undefined ? data.gamingSubtotalPaise : data.subtotalPaise;
@@ -232,30 +243,30 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: y - 44,
       width: contentWidth,
       height: 44,
-      color: rgb(0.075, 0.082, 0.133),
+      color: rgb(1, 1, 1),
       borderWidth: 1,
-      borderColor: rgb(0.137, 0.149, 0.212),
+      borderColor: borderCol,
     });
     page.drawText(safePdfText(`${data.tableName} - ${data.planName}`).slice(0, 40), {
       x: margin + 12,
       y: y - 17,
       size: 9.5,
       font: fontBold,
-      color: rgb(1, 1, 1),
+      color: black,
     });
     page.drawText(safePdfText(`Session ${data.startedAt} to ${data.endedAt}`), {
       x: margin + 12,
       y: y - 31,
       size: 8,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: mutedText,
     });
     page.drawText(safePdfText(data.rateDescription).slice(0, 26), {
       x: margin + 250,
       y: y - 22,
       size: 8,
       font: fontRegular,
-      color: rgb(0.58, 0.639, 0.722),
+      color: darkText,
     });
     page.drawText(
       safePdfText(`${formattedDuration} (${data.gamingGstRate ?? 18}% GST)`),
@@ -264,10 +275,10 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
         y: y - 22,
         size: 8,
         font: fontRegular,
-        color: rgb(0.85, 0.9, 0.95),
+        color: darkText,
       }
     );
-    rightDraw(`Rs. ${paiseToRupeesFormatted(gamingSub)}`, y - 22, 10, fontBold, rgb(1, 1, 1));
+    rightDraw(`Rs. ${paiseToRupeesFormatted(gamingSub)}`, y - 22, 10, fontBold, black);
     y -= 44;
   }
 
@@ -278,16 +289,16 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: y - 28,
       width: contentWidth,
       height: 28,
-      color: rgb(0.068, 0.075, 0.12),
+      color: rgb(1, 1, 1),
       borderWidth: 1,
-      borderColor: rgb(0.137, 0.149, 0.212),
+      borderColor: borderCol,
     });
     page.drawText(safePdfText(`[CAFE ${food.kotNo}] ${food.itemName}`).slice(0, 42), {
       x: margin + 12,
       y: y - 18,
       size: 8.5,
       font: fontBold,
-      color: rgb(0.95, 0.85, 0.55),
+      color: black,
     });
     page.drawText(
       safePdfText(`${food.qty} x Rs. ${paiseToRupeesFormatted(food.unitPricePaise)}`),
@@ -296,7 +307,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
         y: y - 18,
         size: 8,
         font: fontRegular,
-        color: rgb(0.58, 0.639, 0.722),
+        color: darkText,
       }
     );
     page.drawText(
@@ -306,7 +317,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
         y: y - 18,
         size: 7.5,
         font: fontRegular,
-        color: rgb(0.75, 0.85, 0.92),
+        color: darkText,
       }
     );
     rightDraw(
@@ -314,7 +325,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y - 18,
       9,
       fontBold,
-      rgb(1, 1, 1)
+      black
     );
     y -= 28;
   }
@@ -330,9 +341,9 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     y: y - totalBoxH,
     width: totalBoxW,
     height: totalBoxH,
-    color: rgb(0.086, 0.094, 0.141),
+    color: cardBg,
     borderWidth: 1,
-    borderColor: rgb(0.137, 0.149, 0.212),
+    borderColor: borderCol,
   });
 
   const drawTotalLine = (label: string, val: string, rowY: number, isGrand = false) => {
@@ -341,7 +352,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: rowY,
       size: isGrand ? 11 : 8.5,
       font: isGrand ? fontBold : fontRegular,
-      color: isGrand ? rgb(1, 1, 1) : rgb(0.58, 0.639, 0.722),
+      color: isGrand ? black : darkText,
     });
     const vw = (isGrand ? fontBold : fontRegular).widthOfTextAtSize(safePdfText(val), isGrand ? 13 : 8.5);
     page.drawText(safePdfText(val), {
@@ -349,7 +360,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       y: rowY,
       size: isGrand ? 13 : 8.5,
       font: isGrand ? fontBold : fontRegular,
-      color: isGrand ? rgb(0.063, 0.725, 0.506) : rgb(0.945, 0.961, 0.976),
+      color: black,
     });
   };
 
@@ -363,7 +374,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       start: { x: totalBoxX + 12, y: y - 96 },
       end: { x: totalBoxX + totalBoxW - 12, y: y - 96 },
       thickness: 1,
-      color: rgb(0.165, 0.176, 0.239),
+      color: borderCol,
     });
     drawTotalLine("Grand Total", `Rs. ${paiseToRupeesFormatted(data.totalPaise)}`, y - 116, true);
   } else {
@@ -374,7 +385,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
       start: { x: totalBoxX + 12, y: y - 64 },
       end: { x: totalBoxX + totalBoxW - 12, y: y - 64 },
       thickness: 1,
-      color: rgb(0.165, 0.176, 0.239),
+      color: borderCol,
     });
     drawTotalLine("Grand Total", `Rs. ${paiseToRupeesFormatted(data.totalPaise)}`, y - 83, true);
   }
@@ -385,7 +396,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     start: { x: margin, y: footerY + 24 },
     end: { x: width - margin, y: footerY + 24 },
     thickness: 1,
-    color: rgb(0.137, 0.149, 0.212),
+    color: borderCol,
   });
 
   const centerDraw = (txt: string, rowY: number, size: number, f: PDFFont, col: ReturnType<typeof rgb>) => {
@@ -399,21 +410,21 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     footerY + 8,
     8.5,
     fontRegular,
-    rgb(0.392, 0.455, 0.545)
+    darkText
   );
   centerDraw(
-    "Anti-theft electronically verified tax invoice generated directly from kiosk telemetry.",
+    "Electronically verified tax invoice generated directly by Ps07 Gaming Arena OS.",
     footerY - 4,
     8,
     fontRegular,
-    rgb(0.392, 0.455, 0.545)
+    mutedText
   );
   centerDraw(
     `AUDIT HASH: SHA256:${data.invoiceNo}:${data.totalPaise}:${data.customerPhone}:${Date.now().toString(36)}`,
     footerY - 17,
     7,
     fontMono,
-    rgb(0.278, 0.333, 0.412)
+    mutedText
   );
 
   return pdfDoc.save();

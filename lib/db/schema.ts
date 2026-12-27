@@ -489,18 +489,26 @@ export const foodOrders = pgTable("food_orders", {
   id: varchar("id", { length: 36 }).primaryKey().$defaultFn(() => crypto.randomUUID()),
   tenantId: varchar("tenant_id", { length: 36 }).notNull().references(() => tenants.id),
   outletId: varchar("outlet_id", { length: 36 }).notNull().references(() => outlets.id),
-  resourceId: varchar("resource_id", { length: 36 }).notNull().references(() => resources.id),
-  sessionId: varchar("session_id", { length: 36 }).references(() => sessions.id), // Null if ordered pre-game
+  resourceId: varchar("resource_id", { length: 36 }).references(() => resources.id), // Null for home/society delivery
+  sessionId: varchar("session_id", { length: 36 }).references(() => sessions.id), // Null if ordered pre-game or from home
   customerId: varchar("customer_id", { length: 36 }).references(() => customers.id),
   invoiceId: varchar("invoice_id", { length: 36 }).references(() => invoices.id), // Populated when billed
   kotNo: varchar("kot_no", { length: 32 }).notNull(), // e.g. KOT-0001
+  orderType: varchar("order_type", { length: 32 }).default("table").notNull(), // table, home_delivery
   status: varchar("status", { length: 32 }).default("placed").notNull(), // placed, preparing, ready, delivered, cancelled
   subtotalPaise: integer("subtotal_paise").default(0).notNull(),
   taxPaise: integer("tax_paise").default(0).notNull(),
   totalPaise: integer("total_paise").default(0).notNull(),
+  deliveryFlatNo: varchar("delivery_flat_no", { length: 64 }),
+  deliverySociety: varchar("delivery_society", { length: 128 }),
+  deliveryArea: varchar("delivery_area", { length: 128 }),
+  deliveryLandmark: text("delivery_landmark"),
+  deliveryLat: varchar("delivery_lat", { length: 32 }),
+  deliveryLng: varchar("delivery_lng", { length: 32 }),
+  deliveryAddressText: text("delivery_address_text"),
   notes: text("notes"),
   cancelReason: text("cancel_reason"),
-  placedBy: varchar("placed_by", { length: 32 }).default("kiosk").notNull(), // kiosk, reception
+  placedBy: varchar("placed_by", { length: 32 }).default("kiosk").notNull(), // kiosk, reception, customer_portal
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [

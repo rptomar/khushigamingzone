@@ -6,12 +6,11 @@ import { useLive } from "@/lib/hooks/useLive";
 import { KhushiLogo } from "@/components/premium/KhushiLogo";
 import { FoodOrderDrawer } from "@/components/kiosk/FoodOrderDrawer";
 import { GlowCard } from "@/components/premium/GlowCard";
-import { LiveTimerRing } from "@/components/premium/LiveTimerRing";
 import { KeypadInput } from "@/components/premium/KeypadInput";
 import { StatusPill } from "@/components/premium/StatusPill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { computeLiveElapsedSeconds, formatPaise } from "@/lib/utils";
+import { computeLiveElapsedSeconds, formatDuration, formatPaise } from "@/lib/utils";
 import { playAlertChime } from "@/lib/audio/chime";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
@@ -98,6 +97,7 @@ export default function KioskPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [continuedHour, setContinuedHour] = useState<number>(0);
+  const [showTiming, setShowTiming] = useState<boolean>(false);
   const [foodDrawerOpen, setFoodDrawerOpen] = useState(false);
   const [pairMode, setPairMode] = useState<"pin" | "staff">("pin");
   const [pairPin, setPairPin] = useState("");
@@ -209,6 +209,11 @@ export default function KioskPage() {
       setStep("payment");
     }
   }, [session?.status, resource?.status]);
+
+  // Keep timing hidden by default whenever a new game session starts or resets
+  useEffect(() => {
+    setShowTiming(false);
+  }, [session?.id]);
 
   useEffect(() => {
     return () => {
@@ -588,24 +593,6 @@ export default function KioskPage() {
           </div>
 
           <StatusPill status={resource.status} />
-
-          {/* In-Game Top-Right Order Food Button */}
-          {data?.foodEnabled && (step === "running" || step === "plan") && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setFoodDrawerOpen(true)}
-              className="h-9 px-3.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-extrabold text-xs gap-1.5 shadow-lg shadow-amber-500/25"
-            >
-              <UtensilsCrossed className="w-3.5 h-3.5" />
-              <span>Order Food</span>
-              {(data?.foodOrders?.filter((o: any) => o.status !== "cancelled").length || 0) > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-black/25 text-black font-mono text-[10px]">
-                  {data.foodOrders!.filter((o: any) => o.status !== "cancelled").length}
-                </span>
-              )}
-            </Button>
-          )}
         </div>
       </header>
 
@@ -864,9 +851,9 @@ export default function KioskPage() {
           </div>
         )}
 
-        {/* STEP 5: LIVE RUNNING SESSION */}
+        {/* STEP 5: LIVE RUNNING SESSION (Timer Hidden by Default to Avoid Distraction) */}
         {step === "running" && (
-          <div className="flex flex-col items-center space-y-6 animate-in zoom-in-95 duration-500">
+          <div className="w-full max-w-2xl flex flex-col items-center space-y-6 animate-in zoom-in-95 duration-500">
             <div className="text-center space-y-1">
               <div className="text-xs font-mono text-slate-400 uppercase tracking-widest">
                 Playing: {resource.name}
@@ -876,15 +863,79 @@ export default function KioskPage() {
               </h2>
             </div>
 
-            {/* Circular Timer Ring (Kiosk hides running bill, keeps continuous 1s timer & hourly rate) */}
-            <LiveTimerRing
-              elapsedSeconds={liveElapsedSeconds}
-              runningAmountPaise={data?.runningAmountPaise || 0}
-              ratePerHourPaise={resource.hourlyRatePaise}
-              size={340}
-              isPaused={session?.status === "paused"}
-              showRunningPrice={false}
-            />
+            {/* Two-Card Running View: Card 1 = Show Timing (hidden by default), Card 2 = Order Food */}
+            <div
+              className={`w-full grid grid-cols-1 gap-5 ${
+                data?.foodEnabled ? "sm:grid-cols-2" : "max-w-md mx-auto"
+              }`}
+            >
+              {/* Card 1: Show / Hide Timing */}
+              <button
+                type="button"
+                onClick={() => setShowTiming((prev) => !prev)}
+                className={`group p-8 min-h-[220px] rounded-3xl border shadow-xl flex flex-col items-center justify-center gap-3 text-center transition-all active:scale-[0.98] ${
+                  session?.status === "paused"
+                    ? "bg-gradient-to-br from-amber-500/20 via-[#0E0E18] to-orange-600/10 border-amber-500/50"
+                    : showTiming
+                    ? "bg-gradient-to-br from-violet-600/25 via-[#0E0E18] to-cyan-500/15 border-cyan-400/60"
+                    : "bg-gradient-to-br from-violet-600/20 via-[#0E0E18] to-indigo-600/15 border-violet-500/45 hover:border-cyan-400"
+                }`}
+              >
+                {showTiming ? (
+                  <>
+                    <span className="text-[11px] font-mono uppercase tracking-widest text-cyan-300 font-bold">
+                      {session?.status === "paused" ? "Session Paused" : "Elapsed Play Time"}
+                    </span>
+                    <span className="text-4xl sm:text-5xl font-black tracking-tight text-white font-mono">
+                      {formatDuration(liveElapsedSeconds)}
+                    </span>
+                    <span className="text-xs font-mono text-slate-400">
+                      Rate: {formatPaise(resource.hourlyRatePaise)}/hr • Tap to Hide Timing
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-violet-500/30 group-hover:scale-110 transition-transform">
+                      <Clock className="w-8 h-8 text-white" />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-2xl sm:text-3xl font-black tracking-tight text-white font-[family-name:var(--font-display)] block">
+                        Show Timing
+                      </span>
+                      <span className="text-xs text-slate-400 block">
+                        Timer hidden so you can focus • Tap to view
+                      </span>
+                    </div>
+                  </>
+                )}
+              </button>
+
+              {/* Card 2: Order Food Items (Only when enabled by Super Admin) */}
+              {data?.foodEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setFoodDrawerOpen(true)}
+                  className="group relative p-8 min-h-[220px] rounded-3xl bg-gradient-to-br from-amber-500/15 via-[#0E0E18] to-orange-600/10 border border-amber-500/40 hover:border-amber-400 shadow-xl shadow-amber-500/10 flex flex-col items-center justify-center gap-3 text-center transition-all active:scale-[0.98]"
+                >
+                  {(data?.foodOrders?.filter((o: any) => o.status !== "cancelled").length || 0) > 0 && (
+                    <span className="absolute top-4 right-4 px-2.5 py-1 rounded-full bg-amber-500 text-black font-mono text-xs font-extrabold">
+                      {data.foodOrders!.filter((o: any) => o.status !== "cancelled").length} Ordered
+                    </span>
+                  )}
+                  <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center group-hover:scale-110 transition-transform">
+                    <UtensilsCrossed className="w-8 h-8 text-amber-400" />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-2xl sm:text-3xl font-black text-white font-[family-name:var(--font-display)] block">
+                      Order Food
+                    </span>
+                    <span className="text-xs text-slate-400 block">
+                      Snacks &amp; drinks served to {resource.name}
+                    </span>
+                  </div>
+                </button>
+              )}
+            </div>
 
             {/* 10-Minute Break Countdown / Overdue Alert */}
             {session?.status === "paused" && (

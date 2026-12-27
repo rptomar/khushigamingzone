@@ -20,8 +20,9 @@ import { z } from "zod";
 export const runtime = "nodejs";
 
 const payMockSchema = z.object({
-  kind: z.enum(["booking", "vip_purchase", "vip_recharge", "wallet_topup"]),
+  kind: z.enum(["booking", "vip_purchase", "vip_recharge", "wallet_topup", "food_order"]),
   bookingId: z.string().optional(),
+  invoiceId: z.string().optional(),
   phone: z.string().optional(),
   customerName: z.string().optional(),
   vipCode: z.string().optional(),
@@ -42,6 +43,29 @@ export async function POST(req: Request) {
 
     const now = new Date();
     const upiRef = `UPI-HOME-${crypto.randomInt(100000, 999999)}`;
+
+    // 0. Pay Home Society Food Delivery Invoice via Online UPI
+    if (parsed.data.kind === "food_order") {
+      if (!parsed.data.invoiceId) {
+        return NextResponse.json({ error: "invoiceId is required" }, { status: 400 });
+      }
+      const scoped = getScopedDb(DEFAULT_TENANT_ID);
+      const settled = await scoped.markPaymentReceived({
+        invoiceId: parsed.data.invoiceId,
+        method: "upi",
+        receivedBy: "Customer Online UPI",
+        actorId: "customer_portal",
+        actorRole: "customer",
+        providerRef: upiRef,
+        notes: "Paid online from Customer Portal for society food delivery",
+      });
+      return NextResponse.json({
+        success: true,
+        kind: "food_order",
+        invoice: settled.invoice,
+        upiRef,
+      });
+    }
 
     // 1. Confirm Advance-Paid Table Booking
     if (parsed.data.kind === "booking") {

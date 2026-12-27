@@ -207,7 +207,7 @@ export interface FoodOrderDTO {
   id: string;
   tenantId: string;
   outletId: string;
-  resourceId: string;
+  resourceId: string | null;
   resourceName?: string;
   sessionId: string | null;
   customerId: string | null;
@@ -215,10 +215,18 @@ export interface FoodOrderDTO {
   customerPhone?: string | null;
   invoiceId: string | null;
   kotNo: string;
+  orderType: "table" | "home_delivery";
   status: FoodOrderStatus;
   subtotalPaise: number;
   taxPaise: number;
   totalPaise: number;
+  deliveryFlatNo?: string | null;
+  deliverySociety?: string | null;
+  deliveryArea?: string | null;
+  deliveryLandmark?: string | null;
+  deliveryLat?: string | null;
+  deliveryLng?: string | null;
+  deliveryAddressText?: string | null;
   notes: string | null;
   cancelReason: string | null;
   placedBy: string;
@@ -2029,15 +2037,19 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
     },
 
     async getFoodOrders(options?: {
+      orderId?: string;
       resourceId?: string;
       sessionId?: string;
+      customerId?: string;
       activeOnly?: boolean;
       unbilledOnly?: boolean;
       limit?: number;
     }): Promise<FoodOrderDTO[]> {
       const conditions = [eq(foodOrders.tenantId, tenantId)];
+      if (options?.orderId) conditions.push(eq(foodOrders.id, options.orderId));
       if (options?.resourceId) conditions.push(eq(foodOrders.resourceId, options.resourceId));
       if (options?.sessionId) conditions.push(eq(foodOrders.sessionId, options.sessionId));
+      if (options?.customerId) conditions.push(eq(foodOrders.customerId, options.customerId));
       if (options?.activeOnly) {
         conditions.push(inArray(foodOrders.status, ["placed", "preparing", "ready"]));
       }
@@ -2059,10 +2071,18 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           customerPhone: customers.phone,
           invoiceId: foodOrders.invoiceId,
           kotNo: foodOrders.kotNo,
+          orderType: foodOrders.orderType,
           status: foodOrders.status,
           subtotalPaise: foodOrders.subtotalPaise,
           taxPaise: foodOrders.taxPaise,
           totalPaise: foodOrders.totalPaise,
+          deliveryFlatNo: foodOrders.deliveryFlatNo,
+          deliverySociety: foodOrders.deliverySociety,
+          deliveryArea: foodOrders.deliveryArea,
+          deliveryLandmark: foodOrders.deliveryLandmark,
+          deliveryLat: foodOrders.deliveryLat,
+          deliveryLng: foodOrders.deliveryLng,
+          deliveryAddressText: foodOrders.deliveryAddressText,
           notes: foodOrders.notes,
           cancelReason: foodOrders.cancelReason,
           placedBy: foodOrders.placedBy,
@@ -2107,17 +2127,29 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         tenantId: r.tenantId,
         outletId: r.outletId,
         resourceId: r.resourceId,
-        resourceName: r.resourceName || "Table",
+        resourceName:
+          r.resourceName ||
+          (r.orderType === "home_delivery"
+            ? `Home Delivery • ${r.deliverySociety || "Society"}`
+            : "Table"),
         sessionId: r.sessionId,
         customerId: r.customerId,
         customerName: r.customerName || "Guest Gamer",
         customerPhone: r.customerPhone || "",
         invoiceId: r.invoiceId,
         kotNo: r.kotNo,
+        orderType: (r.orderType as "table" | "home_delivery") || "table",
         status: r.status as FoodOrderStatus,
         subtotalPaise: r.subtotalPaise,
         taxPaise: r.taxPaise,
         totalPaise: r.totalPaise,
+        deliveryFlatNo: r.deliveryFlatNo,
+        deliverySociety: r.deliverySociety,
+        deliveryArea: r.deliveryArea,
+        deliveryLandmark: r.deliveryLandmark,
+        deliveryLat: r.deliveryLat,
+        deliveryLng: r.deliveryLng,
+        deliveryAddressText: r.deliveryAddressText,
         notes: r.notes,
         cancelReason: r.cancelReason,
         placedBy: r.placedBy,
@@ -2128,24 +2160,38 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
     },
 
     async createFoodOrder(params: {
-      resourceId: string;
+      resourceId?: string | null;
+      orderType?: "table" | "home_delivery";
       sessionId?: string | null;
       customerId?: string | null;
       customerPhone?: string | null;
+      customerName?: string | null;
       vipCode?: string | null;
       items: Array<{ foodItemId: string; qty: number }>;
       notes?: string;
-      placedBy?: "kiosk" | "reception";
+      placedBy?: "kiosk" | "reception" | "customer_portal";
+      delivery?: {
+        flatNo: string;
+        society: string;
+        area: string;
+        landmark?: string;
+        lat?: string;
+        lng?: string;
+      };
     }): Promise<FoodOrderDTO> {
       const tenant = await this.getTenant();
       if (!tenant?.foodEnabled) {
         throw new Error("Food & Beverage ordering is disabled for this studio");
       }
 
-      const resource = await this.getResourceById(params.resourceId);
-      if (!resource) {
+      const orderType = params.orderType || "table";
+      const resource = params.resourceId ? await this.getResourceById(params.resourceId) : null;
+      if (orderType === "table" && !resource) {
         throw new Error("Table/station not found");
       }
+
+      const defaultOutlet = resource ? null : await this.getDefaultOutlet();
+      const outletId = resource?.outletId || defaultOutlet?.id || "outlet-kgz-mall-001";
 
       if (!params.items || params.items.length === 0) {
         throw new Error("Please select at least 1 food item to order");
@@ -2209,7 +2255,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
               id: custId,
               tenantId,
               phone: normalizedPhone,
-              name: `Gamer ${normalizedPhone.slice(-4)}`,
+              name: params.customerName?.trim() || `Gamer ${normalizedPhone.slice(-4)}`,
               totalSpentPaise: 0,
               visits: 1,
             });
@@ -2223,22 +2269,43 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         .from(foodOrders)
         .where(eq(foodOrders.tenantId, tenantId));
 
-      const kotNo = `KOT-${String((count || 0) + 101).padStart(4, "0")}`;
+      const kotNo =
+        orderType === "home_delivery"
+          ? `HOME-${String((count || 0) + 101).padStart(4, "0")}`
+          : `KOT-${String((count || 0) + 101).padStart(4, "0")}`;
       const orderId = crypto.randomUUID();
+      const deliveryAddressText = params.delivery
+        ? [
+            `Flat ${params.delivery.flatNo}`,
+            params.delivery.society,
+            params.delivery.area,
+            params.delivery.landmark ? `Near ${params.delivery.landmark}` : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
 
       await db.insert(foodOrders).values({
         id: orderId,
         tenantId,
-        outletId: resource.outletId,
-        resourceId: resource.id,
+        outletId,
+        resourceId: resource?.id || null,
         sessionId: params.sessionId || null,
         customerId: resolvedCustomerId,
         invoiceId: null,
         kotNo,
+        orderType,
         status: "placed",
         subtotalPaise: totals.subtotalPaise,
         taxPaise: totals.taxPaise,
         totalPaise: totals.totalPaise,
+        deliveryFlatNo: params.delivery?.flatNo || null,
+        deliverySociety: params.delivery?.society || null,
+        deliveryArea: params.delivery?.area || null,
+        deliveryLandmark: params.delivery?.landmark || null,
+        deliveryLat: params.delivery?.lat || null,
+        deliveryLng: params.delivery?.lng || null,
+        deliveryAddressText,
         notes: params.notes?.trim() || null,
         placedBy: params.placedBy || "kiosk",
         createdAt: now,
@@ -2261,8 +2328,8 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         }))
       );
 
-      const list = await this.getFoodOrders({ resourceId: resource.id, limit: 20 });
-      const created = list.find((o) => o.id === orderId);
+      const list = await this.getFoodOrders({ orderId, limit: 1 });
+      const created = list[0];
       if (!created) throw new Error("Failed to read created food order");
       return created;
     },
@@ -2317,8 +2384,8 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         });
       }
 
-      const list = await this.getFoodOrders({ resourceId: existing.resourceId, limit: 30 });
-      const updated = list.find((o) => o.id === existing.id);
+      const list = await this.getFoodOrders({ orderId: existing.id, limit: 1 });
+      const updated = list[0];
       if (!updated) throw new Error("Failed to read updated order");
       return updated;
     },

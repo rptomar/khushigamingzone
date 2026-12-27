@@ -132,8 +132,16 @@ export async function GET(
       upiVpa: tenant?.upiVpa || "ps07gaming@upi",
       customerPhone: customer?.phone || "N/A",
       customerName: customer?.name || "Guest Gamer",
-      tableName: resource?.name || "Gaming Station",
-      resourceTypeName: resType?.code || "snooker",
+      tableName:
+        resource?.name ||
+        (linkedOrders[0]?.orderType === "home_delivery"
+          ? `Society Delivery: Flat ${linkedOrders[0].deliveryFlatNo || ""}`
+          : "Gaming Station"),
+      resourceTypeName:
+        resType?.code ||
+        (linkedOrders[0]?.orderType === "home_delivery"
+          ? linkedOrders[0].deliverySociety || "HOME DELIVERY"
+          : "snooker"),
       startedAt: startedAtDate.toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit",

@@ -42,7 +42,8 @@ interface KitchenOrderItem {
 interface KitchenOrder {
   id: string;
   kotNo: string;
-  resourceId: string;
+  orderType?: "table" | "home_delivery";
+  resourceId: string | null;
   resourceName: string;
   customerName: string;
   customerPhone: string;
@@ -50,6 +51,13 @@ interface KitchenOrder {
   subtotalPaise: number;
   taxPaise: number;
   totalPaise: number;
+  deliveryFlatNo?: string | null;
+  deliverySociety?: string | null;
+  deliveryArea?: string | null;
+  deliveryLandmark?: string | null;
+  deliveryLat?: string | null;
+  deliveryLng?: string | null;
+  deliveryAddressText?: string | null;
   notes: string | null;
   cancelReason: string | null;
   placedBy: string;
@@ -401,10 +409,15 @@ export default function KitchenPanelPage() {
                       <div className="space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-mono text-sm font-bold text-amber-300">
                                 {order.kotNo}
                               </span>
+                              {order.orderType === "home_delivery" && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                                  Society Delivery
+                                </span>
+                              )}
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                   isPlaced
@@ -459,6 +472,30 @@ export default function KitchenPanelPage() {
                             </div>
                           ))}
                         </div>
+
+                        {order.orderType === "home_delivery" && (
+                          <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-xs space-y-1">
+                            <div className="font-bold text-cyan-200">
+                              Deliver To: Flat {order.deliveryFlatNo || "-"}, {order.deliverySociety || "-"}
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              Area: {order.deliveryArea || "-"}
+                              {order.deliveryLandmark ? ` • Landmark: ${order.deliveryLandmark}` : ""}
+                            </div>
+                            {order.deliveryLat && order.deliveryLng && (
+                              <a
+                                href={`https://maps.google.com/?q=${encodeURIComponent(
+                                  `${order.deliveryLat},${order.deliveryLng}`
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-block text-[11px] font-mono text-cyan-300 underline"
+                              >
+                                Open Live GPS Pin ({order.deliveryLat}, {order.deliveryLng}) &rarr;
+                              </a>
+                            )}
+                          </div>
+                        )}
 
                         {order.notes && (
                           <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-1.5">

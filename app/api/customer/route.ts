@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
       scoped.getTenant(),
       scoped.getResources(),
     ]);
+    const foodEnabled = Boolean(tenant?.foodEnabled);
+    const foodMenu = foodEnabled ? await scoped.getFoodMenu(true) : [];
 
     const safeResources = resourceList.map((r) => ({
       id: r.id,
@@ -39,6 +41,7 @@ export async function GET(req: NextRequest) {
     let activeMembership: any = null;
     let customerBookings: any[] = [];
     let customerInvoices: any[] = [];
+    let customerFoodOrders: any[] = [];
     let walletBalancePaise = 0;
 
     if (rawVipCode) {
@@ -199,6 +202,11 @@ export async function GET(req: NextRequest) {
         issuedAt: inv.issuedAt.toISOString(),
         paidAt: inv.paidAt ? inv.paidAt.toISOString() : null,
       }));
+
+      customerFoodOrders = await scoped.getFoodOrders({
+        customerId: customerProfile.id,
+        limit: 15,
+      });
     }
 
     return NextResponse.json({
@@ -206,9 +214,12 @@ export async function GET(req: NextRequest) {
         id: tenant?.id || DEFAULT_TENANT_ID,
         name: tenant?.name || "Ps07 Gaming Arena",
         upiVpa: tenant?.upiVpa || "ps07gaming@upi",
+        foodEnabled,
       },
       resources: safeResources,
       availablePlans: AVAILABLE_MEMBERSHIP_PLANS,
+      foodEnabled,
+      foodMenu,
       customer: customerProfile
         ? {
             id: customerProfile.id,
@@ -222,6 +233,7 @@ export async function GET(req: NextRequest) {
       membership: activeMembership,
       bookings: customerBookings,
       invoices: customerInvoices,
+      foodOrders: customerFoodOrders,
     });
   } catch (err: any) {
     return NextResponse.json(
