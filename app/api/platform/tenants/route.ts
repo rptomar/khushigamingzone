@@ -19,7 +19,7 @@ import {
   tenants,
   users,
 } from "@/lib/db";
-import { hashPassword } from "@/lib/auth/jwt";
+import { hashPassword, encryptCredentialSecret, decryptCredentialSecret } from "@/lib/auth/jwt";
 import { requireAuthSession, DEFAULT_TENANT_ID } from "@/lib/auth/session";
 import { hashDeviceToken, getScopedDb } from "@/lib/db/scoped";
 
@@ -63,6 +63,7 @@ export async function GET(req: NextRequest) {
             phone: users.phone,
             role: users.role,
             active: users.active,
+            provisionedPasswordEnc: users.provisionedPasswordEnc,
             createdAt: users.createdAt,
           })
           .from(users)
@@ -155,6 +156,8 @@ export async function GET(req: NextRequest) {
             id: tenant.id,
             name: tenant.name,
             slug: tenant.slug,
+            logoUrl: tenant.logoUrl || null,
+            brandColor: tenant.brandColor || "#8B5CF6",
             status: tenant.status,
             upiVpa: tenant.upiVpa,
             gstin: tenant.gstin,
@@ -175,7 +178,13 @@ export async function GET(req: NextRequest) {
           resources: tenantResources,
           games: Array.from(gameStatsMap.values()),
           users: tenantUsers.map((u) => ({
-            ...u,
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            phone: u.phone,
+            role: u.role,
+            active: u.active,
+            password: decryptCredentialSecret(u.provisionedPasswordEnc),
             createdAt: u.createdAt.toISOString(),
           })),
           customers: tenantCustomers.slice(0, 30).map((c) => ({
@@ -399,6 +408,7 @@ export async function POST(req: NextRequest) {
           email: spec.email,
           phone: ownerPhone || "9876543210",
           passwordHash,
+          provisionedPasswordEnc: encryptCredentialSecret(plainPassword),
           role: spec.role,
           active: true,
         })
@@ -511,11 +521,17 @@ export async function PATCH(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
-    const { tenantId, status, foodEnabled } = body;
+    const { tenantId, status, foodEnabled, logoUrl, brandColor } = body;
 
-    if (!tenantId || (status === undefined && foodEnabled === undefined)) {
+    if (
+      !tenantId ||
+      (status === undefined &&
+        foodEnabled === undefined &&
+        logoUrl === undefined &&
+        brandColor === undefined)
+    ) {
       return NextResponse.json(
-        { error: "tenantId and either status or foodEnabled are required" },
+        { error: "tenantId and at least one update field are required" },
         { status: 400 }
       );
     }
@@ -523,6 +539,12 @@ export async function PATCH(req: NextRequest) {
     const updateFields: Record<string, any> = { updatedAt: new Date() };
     if (status !== undefined) updateFields.status = status;
     if (typeof foodEnabled === "boolean") updateFields.foodEnabled = foodEnabled;
+    if (logoUrl !== undefined) {
+      updateFields.logoUrl = typeof logoUrl === "string" && logoUrl.trim() ? logoUrl.trim() : null;
+    }
+    if (typeof brandColor === "string" && brandColor.trim()) {
+      updateFields.brandColor = brandColor.trim();
+    }
 
     const [updated] = await db
       .update(tenants)
@@ -537,13 +559,20 @@ export async function PATCH(req: NextRequest) {
     const changeParts: string[] = [];
     if (status !== undefined) changeParts.push(`status='${status}'`);
     if (typeof foodEnabled === "boolean") changeParts.push(`foodEnabled=${foodEnabled}`);
+    if (logoUrl !== undefined) changeParts.push("logoUrl updated");
+    if (brandColor !== undefined) changeParts.push(`brandColor='${updateFields.brandColor}'`);
 
     await db.insert(auditLog).values({
       tenantId: DEFAULT_TENANT_ID,
       actorId: auth.session.userId,
       actorName: auth.session.name,
       actorRole: auth.session.role,
-      action: typeof foodEnabled === "boolean" && status === undefined ? "toggle_tenant_food" : "update_tenant_status",
+      action:
+        logoUrl !== undefined || brandColor !== undefined
+          ? "update_tenant_branding"
+          : typeof foodEnabled === "boolean" && status === undefined
+          ? "toggle_tenant_food"
+          : "update_tenant_status",
       entity: "tenant",
       entityId: updated.id,
       reason: `Tenant '${updated.name}' updated (${changeParts.join(", ")})`,

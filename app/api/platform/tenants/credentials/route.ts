@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, auditLog, outlets, tenants, users } from "@/lib/db";
-import { hashPassword } from "@/lib/auth/jwt";
+import { hashPassword, encryptCredentialSecret } from "@/lib/auth/jwt";
 import { DEFAULT_TENANT_ID, requireAuthSession } from "@/lib/auth/session";
 
 function generatePanelPassword(): string {
@@ -20,6 +20,10 @@ const credentialsActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("provision_missing_roles"),
+    tenantId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal("reset_missing_passwords"),
     tenantId: z.string().min(1),
   }),
   z.object({
@@ -99,7 +103,11 @@ export async function POST(req: NextRequest) {
 
       await db
         .update(users)
-        .set({ passwordHash, updatedAt: new Date() })
+        .set({
+          passwordHash,
+          provisionedPasswordEnc: encryptCredentialSecret(newPassword),
+          updatedAt: new Date(),
+        })
         .where(and(eq(users.tenantId, tenantId), eq(users.id, targetUser.id)));
 
       await db.insert(auditLog).values({
@@ -132,6 +140,53 @@ export async function POST(req: NextRequest) {
           panelUrl,
           password: newPassword,
         },
+      });
+    }
+
+    if (parsed.data.action === "reset_missing_passwords") {
+      const studioUsers = await db
+        .select()
+        .from(users)
+        .where(eq(users.tenantId, tenantId));
+
+      const revealed: Array<{ userId: string; email: string; role: string; password: string }> = [];
+      for (const u of studioUsers) {
+        if (u.provisionedPasswordEnc) continue;
+        const nextPass = generatePanelPassword();
+        const passwordHash = await hashPassword(nextPass);
+        await db
+          .update(users)
+          .set({
+            passwordHash,
+            provisionedPasswordEnc: encryptCredentialSecret(nextPass),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(users.tenantId, tenantId), eq(users.id, u.id)));
+        revealed.push({
+          userId: u.id,
+          email: u.email,
+          role: u.role,
+          password: nextPass,
+        });
+      }
+
+      if (revealed.length > 0) {
+        await db.insert(auditLog).values({
+          tenantId: DEFAULT_TENANT_ID,
+          actorId: auth.session.userId,
+          actorName: auth.session.name,
+          actorRole: auth.session.role,
+          action: "superadmin_reveal_legacy_passwords",
+          entity: "tenant",
+          entityId: tenantId,
+          reason: `Generated and encrypted revealable credentials for ${revealed.length} legacy staff user(s) in '${tenant.name}'`,
+        });
+      }
+
+      return NextResponse.json({
+        success: true,
+        updatedCount: revealed.length,
+        credentials: revealed,
       });
     }
 
@@ -173,6 +228,7 @@ export async function POST(req: NextRequest) {
           email,
           phone: tenantOutlets[0]?.phone || "9876543210",
           passwordHash,
+          provisionedPasswordEnc: encryptCredentialSecret(password),
           role: def.role,
           active: true,
         })

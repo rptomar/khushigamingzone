@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useLive } from "@/lib/hooks/useLive";
+import { KhushiLogo } from "@/components/premium/KhushiLogo";
 import { formatPaise } from "@/lib/utils";
 import {
   Layers,
@@ -28,6 +29,7 @@ import {
   KeyRound,
   Copy,
   Upload,
+  MessageCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,6 +74,7 @@ export default function PlatformResellerPage() {
   } | null>(null);
   const [credActionBusy, setCredActionBusy] = useState<string | null>(null);
   const [resetPasswordsMap, setResetPasswordsMap] = useState<Record<string, string>>({});
+  const [inspectLogoUploading, setInspectLogoUploading] = useState(false);
 
   const { data, isLoading, mutate } = useLive<any>("/api/platform/tenants", {
     refreshInterval: 5000,
@@ -244,6 +247,138 @@ export default function PlatformResellerPage() {
   const copyText = (text: string, label = "Copied to clipboard") => {
     navigator.clipboard.writeText(text);
     toast.success(label);
+  };
+
+  const shareOnWhatsApp = (text: string, rawPhone?: string | null) => {
+    const digits = (rawPhone || "").replace(/\D/g, "").slice(-10);
+    const waTarget = digits.length === 10 ? `https://wa.me/91${digits}` : "https://wa.me/";
+    const url = `${waTarget}?text=${encodeURIComponent(text)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const buildStudioCredentialsMessage = (inspection: any) => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const t = inspection.tenant;
+    const usersList = inspection.users || [];
+    const lines = [
+      `*${t.name}* — Staff Access & Setup Credentials`,
+      ``,
+      `Staff Login Portal: ${origin}/login`,
+      `Customer Portal: ${origin}/customer?studio=${t.slug}`,
+      `Studio Kiosk Pairing PIN: ${t.kioskPin || "123456"}`,
+      ``,
+      `*Staff Panel Credentials:*`,
+      ...usersList.map((u: any) => {
+        const pw = resetPasswordsMap[u.id] || u.password || "(click Reset Password to set)";
+        const route =
+          u.role === "kitchen"
+            ? "/kitchen"
+            : u.role === "receptionist"
+            ? "/reception"
+            : u.role === "super_admin" || u.role === "reseller"
+            ? "/platform"
+            : "/owner";
+        return `• ${u.role.toUpperCase()} (${route})\n  Email: ${u.email}\n  Password: ${pw}`;
+      }),
+    ];
+    if (inspection.resources?.length > 0) {
+      lines.push(``);
+      lines.push(`*Table Kiosk Screens (Requires PIN ${t.kioskPin || "123456"}):*`);
+      inspection.resources.forEach((r: any) => {
+        lines.push(`• ${r.name}: ${origin}/kiosk/${r.deviceToken}`);
+      });
+    }
+    return lines.join("\n");
+  };
+
+  const handleInspectLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !inspectData?.tenant?.id) return;
+    setInspectLogoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "logos");
+      const upRes = await fetch("/api/uploads", { method: "POST", body: fd });
+      const upJson = await upRes.json();
+      if (!upRes.ok) throw new Error(upJson.error || "Logo upload failed");
+
+      const patchRes = await fetch("/api/platform/tenants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: inspectData.tenant.id,
+          logoUrl: upJson.url,
+        }),
+      });
+      const patchJson = await patchRes.json();
+      if (!patchRes.ok) throw new Error(patchJson.error || "Failed to save studio logo");
+
+      setInspectData({
+        ...inspectData,
+        tenant: { ...inspectData.tenant, logoUrl: patchJson.tenant?.logoUrl || upJson.url },
+      });
+      toast.success("Studio logo uploaded to Cloudinary and applied!");
+      mutate();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update studio logo");
+    } finally {
+      setInspectLogoUploading(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleInspectBrandingPatch = async (patch: { logoUrl?: string | null; brandColor?: string }) => {
+    if (!inspectData?.tenant?.id) return;
+    try {
+      const res = await fetch("/api/platform/tenants", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: inspectData.tenant.id, ...patch }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Branding update failed");
+      setInspectData({
+        ...inspectData,
+        tenant: {
+          ...inspectData.tenant,
+          ...(patch.logoUrl !== undefined ? { logoUrl: json.tenant?.logoUrl ?? patch.logoUrl } : {}),
+          ...(patch.brandColor !== undefined ? { brandColor: json.tenant?.brandColor ?? patch.brandColor } : {}),
+        },
+      });
+      toast.success("Studio branding updated!");
+      mutate();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update branding");
+    }
+  };
+
+  const handleRevealMissingPasswords = async (tenant: any) => {
+    setCredActionBusy("reveal_missing");
+    try {
+      const res = await fetch("/api/platform/tenants/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_missing_passwords", tenantId: tenant.id }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to generate passwords");
+      if (Array.isArray(json.credentials) && json.credentials.length > 0) {
+        const nextMap: Record<string, string> = {};
+        for (const c of json.credentials) {
+          nextMap[c.userId] = c.password;
+        }
+        setResetPasswordsMap((prev) => ({ ...prev, ...nextMap }));
+        toast.success(`Generated & revealed ${json.credentials.length} staff password(s)!`);
+        handleImpersonate(tenant);
+      } else {
+        toast.info("All staff passwords are already visible below.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reveal passwords");
+    } finally {
+      setCredActionBusy(null);
+    }
   };
 
   const handleResetUserPassword = async (tenantId: string, userId: string) => {
@@ -785,48 +920,112 @@ export default function PlatformResellerPage() {
             </div>
           ) : inspectData ? (
             <div className="space-y-4 text-xs">
-              {/* Top Studio Identity & Revenue Banner */}
-              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-base font-extrabold text-white">{inspectData.tenant.name}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${inspectData.tenant.status === "active"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : "bg-rose-500/15 text-rose-400"
-                        }`}
-                    >
-                      {inspectData.tenant.status}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFood(inspectData.tenant)}
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${inspectData.tenant.foodEnabled
-                          ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
-                          : "bg-white/[0.04] text-slate-400 border-white/10"
-                        }`}
-                    >
-                      {inspectData.tenant.foodEnabled ? "FOOD SYSTEM ON" : "FOOD SYSTEM OFF"}
-                    </button>
-                  </div>
-                  <div className="text-[11px] font-mono text-cyan-400 mt-0.5">
-                    /{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa || "N/A"} • Prefix: {inspectData.tenant.invoicePrefix || "PS07"} • GST: {inspectData.tenant.gstRate ?? 18}%
-                  </div>
-                  {inspectData.tenant.gstin && (
-                    <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                      GSTIN: {inspectData.tenant.gstin}
+              {/* Top Studio Identity, White-Label Logo Upload & Revenue Banner */}
+              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <KhushiLogo
+                      size="md"
+                      href=""
+                      name={inspectData.tenant.name}
+                      logoUrl={inspectData.tenant.logoUrl}
+                      brandColor={inspectData.tenant.brandColor}
+                    />
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${inspectData.tenant.status === "active"
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : "bg-rose-500/15 text-rose-400"
+                            }`}
+                        >
+                          {inspectData.tenant.status}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFood(inspectData.tenant)}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${inspectData.tenant.foodEnabled
+                              ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                              : "bg-white/[0.04] text-slate-400 border-white/10"
+                            }`}
+                        >
+                          {inspectData.tenant.foodEnabled ? "FOOD SYSTEM ON" : "FOOD SYSTEM OFF"}
+                        </button>
+                      </div>
+                      <div className="text-[11px] font-mono text-cyan-400 mt-1">
+                        /{inspectData.tenant.slug} • UPI: {inspectData.tenant.upiVpa || "N/A"} • Prefix: {inspectData.tenant.invoicePrefix || "PS07"} • GST: {inspectData.tenant.gstRate ?? 18}%
+                      </div>
+                      {inspectData.tenant.gstin && (
+                        <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          GSTIN: {inspectData.tenant.gstin}
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase text-slate-400">Total Studio Revenue</div>
+                    <div className="text-2xl font-black font-mono text-emerald-400">
+                      {formatPaise(inspectData.totalRevenuePaise || 0)}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400">
+                      Today: <span className="text-cyan-300">{formatPaise(inspectData.todayRevenuePaise || 0)}</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="text-right">
-                  <div className="text-[10px] uppercase text-slate-400">Total Studio Revenue</div>
-                  <div className="text-2xl font-black font-mono text-emerald-400">
-                    {formatPaise(inspectData.totalRevenuePaise || 0)}
+                {/* Studio Logo Upload (Cloudinary) & Brand Color for Already-Onboarded Studios */}
+                <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-bold text-[11px] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{inspectLogoUploading ? "Uploading to Cloudinary..." : inspectData.tenant.logoUrl ? "Change Studio Logo" : "Upload Studio Logo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleInspectLogoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {inspectData.tenant.logoUrl && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleInspectBrandingPatch({ logoUrl: null })}
+                        className="h-7 text-[11px] text-rose-400 hover:text-rose-300"
+                      >
+                        Reset Logo
+                      </Button>
+                    )}
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] text-slate-300 cursor-pointer">
+                      <span>Accent:</span>
+                      <input
+                        type="color"
+                        value={inspectData.tenant.brandColor || "#8B5CF6"}
+                        onChange={(e) => handleInspectBrandingPatch({ brandColor: e.target.value })}
+                        className="w-5 h-5 rounded bg-transparent border-0 cursor-pointer p-0"
+                      />
+                    </label>
                   </div>
-                  <div className="text-[10px] font-mono text-slate-400">
-                    Today: <span className="text-cyan-300">{formatPaise(inspectData.todayRevenuePaise || 0)}</span>
-                  </div>
+
+                  {typeof window !== "undefined" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        copyText(
+                          `${window.location.origin}/customer?studio=${inspectData.tenant.slug}`,
+                          "Studio Customer Portal link copied!"
+                        )
+                      }
+                      className="h-7 text-[11px] border-white/15 text-slate-200 gap-1"
+                    >
+                      <Copy className="w-3 h-3 text-cyan-400" />
+                      <span>Copy Customer Portal Link</span>
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -1082,30 +1281,76 @@ export default function PlatformResellerPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-slate-300">
                       Provisioned Studio Panel Logins ({inspectData.users?.length || 0})
                     </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={credActionBusy === "provision_roles"}
-                      onClick={() => handleProvisionMissingRoles(inspectData.tenant)}
-                      className="h-7 text-[11px] border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10 gap-1"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>
-                        {credActionBusy === "provision_roles" ? "Provisioning..." : "Ensure All 4 Panel Logins"}
-                      </span>
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(inspectData.users || []).some((u: any) => !resetPasswordsMap[u.id] && !u.password) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={credActionBusy === "reveal_missing"}
+                          onClick={() => handleRevealMissingPasswords(inspectData.tenant)}
+                          className="h-7 text-[11px] border-amber-500/40 text-amber-300 hover:bg-amber-500/10 gap-1"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          <span>
+                            {credActionBusy === "reveal_missing" ? "Generating..." : "Generate & Reveal Missing Passwords"}
+                          </span>
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          copyText(
+                            buildStudioCredentialsMessage(inspectData),
+                            "All studio logins, passwords & Kiosk PIN copied!"
+                          )
+                        }
+                        className="h-7 text-[11px] border-white/15 text-slate-200 gap-1"
+                      >
+                        <Copy className="w-3 h-3 text-cyan-400" />
+                        <span>Copy All Credentials</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          const ownerPhoneVal =
+                            inspectData.users?.find((u: any) => u.role === "owner")?.phone ||
+                            inspectData.outlets?.[0]?.phone;
+                          shareOnWhatsApp(buildStudioCredentialsMessage(inspectData), ownerPhoneVal);
+                        }}
+                        className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>Share via WhatsApp</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={credActionBusy === "provision_roles"}
+                        onClick={() => handleProvisionMissingRoles(inspectData.tenant)}
+                        className="h-7 text-[11px] border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10 gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>
+                          {credActionBusy === "provision_roles" ? "Provisioning..." : "Ensure 4 Panels"}
+                        </span>
+                      </Button>
+                    </div>
                   </div>
 
                   {(!inspectData.users || inspectData.users.length === 0) ? (
                     <div className="p-6 text-center text-slate-400">No staff users found for this studio.</div>
                   ) : (
                     inspectData.users.map((u: any) => {
-                      const newPass = resetPasswordsMap[u.id];
+                      const visiblePass = resetPasswordsMap[u.id] || u.password || null;
                       const panelRoute =
                         u.role === "kitchen"
                           ? "/kitchen"
@@ -1114,6 +1359,8 @@ export default function PlatformResellerPage() {
                           : u.role === "super_admin" || u.role === "reseller"
                           ? "/platform"
                           : "/owner";
+                      const loginOrigin = typeof window !== "undefined" ? window.location.origin : "";
+                      const singleShareText = `${inspectData.tenant.name} — ${u.role.toUpperCase()} Panel Login\nLogin URL: ${loginOrigin}/login\nPanel: ${panelRoute}\nEmail: ${u.email}\nPassword: ${visiblePass || "(reset password to generate)"}`;
 
                       return (
                         <div
@@ -1122,18 +1369,57 @@ export default function PlatformResellerPage() {
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <div className="font-bold text-white flex items-center gap-2">
+                              <div className="font-bold text-white flex items-center gap-2 flex-wrap">
                                 <Users className="w-3.5 h-3.5 text-cyan-400" />
                                 <span>{u.name}</span>
                                 <span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[10px] font-mono uppercase">
                                   {u.role} → {panelRoute}
                                 </span>
                               </div>
-                              <div className="text-[11px] font-mono text-slate-400 mt-1">
-                                Email: <span className="text-slate-200">{u.email}</span> • Phone: {u.phone || "N/A"}
+                              <div className="text-[11px] font-mono text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span>
+                                  Email: <span className="text-slate-100 select-all">{u.email}</span>
+                                </span>
+                                <span>•</span>
+                                <span>
+                                  Password:{" "}
+                                  {visiblePass ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold select-all">
+                                      {visiblePass}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-300/90">Hidden legacy hash (click Reset)</span>
+                                  )}
+                                </span>
+                                <span>• Phone: {u.phone || "N/A"}</span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {visiblePass && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => copyText(singleShareText, `${u.role} credentials copied!`)}
+                                    className="h-7 text-[11px] text-cyan-300 hover:bg-cyan-500/10 gap-1"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => shareOnWhatsApp(singleShareText, u.phone)}
+                                    className="h-7 text-[11px] text-emerald-300 hover:bg-emerald-500/10 gap-1"
+                                    title="Send this login on WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    <span>WhatsApp</span>
+                                  </Button>
+                                </>
+                              )}
                               <Button
                                 type="button"
                                 size="sm"
@@ -1143,7 +1429,7 @@ export default function PlatformResellerPage() {
                                 className="h-7 text-[11px] border-amber-500/35 text-amber-300 hover:bg-amber-500/10 gap-1"
                               >
                                 <KeyRound className="w-3 h-3" />
-                                <span>{credActionBusy === u.id ? "Resetting..." : "Reset Password"}</span>
+                                <span>{credActionBusy === u.id ? "Resetting..." : visiblePass ? "Reset" : "Set Password"}</span>
                               </Button>
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.active ? "bg-emerald-500/15 text-emerald-400" : "bg-rose-500/15 text-rose-400"
@@ -1153,29 +1439,6 @@ export default function PlatformResellerPage() {
                               </span>
                             </div>
                           </div>
-
-                          {newPass && (
-                            <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2">
-                              <div className="text-[11px] font-mono text-emerald-200">
-                                New Password: <strong className="text-white select-all">{newPass}</strong>
-                              </div>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  copyText(
-                                    `Panel: ${panelRoute}\nEmail: ${u.email}\nPassword: ${newPass}`,
-                                    "Login credential copied!"
-                                  )
-                                }
-                                className="h-6 text-[10px] text-emerald-300 gap-1"
-                              >
-                                <Copy className="w-3 h-3" />
-                                <span>Copy</span>
-                              </Button>
-                            </div>
-                          )}
                         </div>
                       );
                     })
@@ -1318,13 +1581,14 @@ export default function PlatformResellerPage() {
                 </div>
               )}
 
-              <DialogFooter className="gap-2">
+              <DialogFooter className="gap-2 flex-wrap">
                 <Button
                   type="button"
                   onClick={() => {
                     const text = [
-                      `Studio: ${provisionedCreds.studioName}`,
+                      `*${provisionedCreds.studioName}* — Staff Access & Setup Credentials`,
                       `Login URL: ${window.location.origin}/login`,
+                      `Customer Portal: ${window.location.origin}/customer?studio=${provisionedCreds.slug}`,
                       `Studio Kiosk Pairing PIN: ${provisionedCreds.kioskPin}`,
                       "",
                       ...provisionedCreds.accounts.map(
@@ -1337,10 +1601,35 @@ export default function PlatformResellerPage() {
                     ].join("\n");
                     copyText(text, "All studio credentials & Kiosk PIN copied!");
                   }}
+                  variant="outline"
+                  className="border-white/20 text-white font-bold gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Copy All Credentials &amp; PIN</span>
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const text = [
+                      `*${provisionedCreds.studioName}* — Staff Access & Setup Credentials`,
+                      `Login URL: ${window.location.origin}/login`,
+                      `Customer Portal: ${window.location.origin}/customer?studio=${provisionedCreds.slug}`,
+                      `Studio Kiosk Pairing PIN: ${provisionedCreds.kioskPin}`,
+                      "",
+                      ...provisionedCreds.accounts.map(
+                        (a) => `${a.label} (${a.panelUrl}): ${a.email} / ${a.password}`
+                      ),
+                      "",
+                      ...provisionedCreds.kioskUrls.map(
+                        (k) => `${k.tableName}: ${window.location.origin}${k.url}`
+                      ),
+                    ].join("\n");
+                    shareOnWhatsApp(text);
+                  }}
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy All Credentials &amp; PIN</span>
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Share via WhatsApp</span>
                 </Button>
               </DialogFooter>
             </div>
