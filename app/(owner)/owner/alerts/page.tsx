@@ -291,7 +291,7 @@ export default function AlertsAntiTheftPage() {
       <div className="p-6 rounded-2xl bg-gradient-to-br from-violet-950/20 via-[#0E0E18] to-cyan-950/20 border border-white/[0.08]">
         <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
           <ShieldCheck className="w-5 h-5 text-violet-400" />
-          The 7 Anti-Theft Pillars of Ps07 Gaming Arena OS
+          The 7 Anti-Theft &amp; Revenue Integrity Pillars
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs text-slate-300">

@@ -22,6 +22,16 @@ export interface IStorageProvider {
 export class MockStorageProvider implements IStorageProvider {
   async uploadBuffer(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
     const publicId = `${options.folder}/${options.filename.replace(/\.[^/.]+$/, "")}_${Date.now()}`;
+    if (options.contentType?.startsWith("image/") && buffer.length <= 512 * 1024) {
+      const dataUrl = `data:${options.contentType};base64,${buffer.toString("base64")}`;
+      return {
+        url: dataUrl,
+        publicId,
+        format: options.contentType.split("/")[1] || "png",
+        bytes: buffer.length,
+      };
+    }
+
     const url = `https://res.cloudinary.com/ps07-gaming-demo/image/upload/v1700000000/${publicId}.pdf`;
     
     console.log(`[STORAGE MOCK] Uploaded ${buffer.length} bytes to ${url}`);

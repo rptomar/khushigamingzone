@@ -107,7 +107,7 @@ export default function OwnerDashboardPage() {
             </span>
           </div>
           <p className="text-sm text-slate-400 mt-1">
-            Real-time remote control, revenue tracking & anti-theft monitoring for Ps07 Gaming Arena.
+            Real-time remote control, revenue tracking &amp; anti-theft monitoring for {analytics.tenantName || "your gaming studio"}.
           </p>
         </div>
 

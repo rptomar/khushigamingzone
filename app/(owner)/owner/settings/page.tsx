@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { GlowCard } from "@/components/premium/GlowCard";
+import { KhushiLogo } from "@/components/premium/KhushiLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusPill } from "@/components/premium/StatusPill";
@@ -24,9 +26,11 @@ import {
   Trash2,
   AlertTriangle,
   KeyRound,
+  Upload,
 } from "lucide-react";
 
 export default function OwnerSettingsPage() {
+  const router = useRouter();
   const [resources, setResources] = useState<any[]>([]);
   const [plans, setPlans] = useState<any[]>([]);
 
@@ -50,7 +54,12 @@ export default function OwnerSettingsPage() {
   // Active QR preview dialog
   const [qrModalData, setQrModalData] = useState<{ url: string; qr: string; name: string } | null>(null);
 
-  // Business Profile Settings
+  // Business Profile & White-Label Brand Settings
+  const [studioName, setStudioName] = useState("");
+  const [studioSlug, setStudioSlug] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [brandColor, setBrandColor] = useState("#8B5CF6");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [upiVpa, setUpiVpa] = useState("ps07gaming@upi");
   const [gstin, setGstin] = useState("27AAACK1234F1Z5");
   const [invoicePrefix, setInvoicePrefix] = useState("PS07");
@@ -70,6 +79,10 @@ export default function OwnerSettingsPage() {
       if (resResources.resources) setResources(resResources.resources);
       if (resPlans.plans) setPlans(resPlans.plans);
       if (resTenant.tenant) {
+        setStudioName(resTenant.tenant.name || "");
+        setStudioSlug(resTenant.tenant.slug || "");
+        setLogoUrl(resTenant.tenant.logoUrl || "");
+        setBrandColor(resTenant.tenant.brandColor || "#8B5CF6");
         setUpiVpa(resTenant.tenant.upiVpa || "ps07gaming@upi");
         setGstin(resTenant.tenant.gstin || "");
         setInvoicePrefix(resTenant.tenant.invoicePrefix || "PS07");
@@ -231,6 +244,29 @@ export default function OwnerSettingsPage() {
     }
   };
 
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("folder", "logos");
+      const res = await fetch("/api/uploads", { method: "POST", body: form });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Upload failed");
+      if (json.url) {
+        setLogoUrl(json.url);
+        toast.success("Logo uploaded! Click Save Studio & Billing Settings to apply everywhere.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload logo");
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingSettings(true);
@@ -239,6 +275,9 @@ export default function OwnerSettingsPage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          name: studioName.trim() || undefined,
+          logoUrl: logoUrl.trim() || null,
+          brandColor: brandColor.trim() || "#8B5CF6",
           upiVpa,
           gstin,
           invoicePrefix,
@@ -246,7 +285,8 @@ export default function OwnerSettingsPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to save settings");
-      toast.success("Invoicing & UPI VPA settings saved to database!");
+      toast.success("Studio branding & billing settings saved!");
+      router.refresh();
     } catch (err: any) {
       toast.error(err.message || "Failed to save settings");
     } finally {
@@ -284,7 +324,7 @@ export default function OwnerSettingsPage() {
           </TabsTrigger>
           <TabsTrigger value="billing" className="gap-2">
             <Percent className="w-4 h-4" />
-            <span className="hidden sm:inline">UPI & GST</span>
+            <span className="hidden sm:inline">Brand &amp; Billing</span>
             <span className="sm:hidden">Billing</span>
           </TabsTrigger>
         </TabsList>
@@ -599,10 +639,117 @@ export default function OwnerSettingsPage() {
           </div>
         </TabsContent>
 
-        {/* TAB 4: UPI & GST */}
-        <TabsContent value="billing" className="mt-6 max-w-xl space-y-4">
+        {/* TAB 4: STUDIO BRANDING, UPI & GST */}
+        <TabsContent value="billing" className="mt-6 max-w-2xl space-y-4">
           <GlowCard className="p-6">
-            <form onSubmit={handleSaveProfile} className="space-y-4">
+            <form onSubmit={handleSaveProfile} className="space-y-5">
+              <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                      Studio White-Label Branding
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Shown across all Table Kiosks, Reception, Kitchen Display, Customer Portal &amp; GST Invoices.
+                    </div>
+                  </div>
+                  <div className="px-3 py-2 rounded-xl bg-black/50 border border-white/10">
+                    <KhushiLogo
+                      size="sm"
+                      href=""
+                      name={studioName || "Gaming Studio"}
+                      logoUrl={logoUrl}
+                      brandColor={brandColor}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Studio Display Name
+                    </label>
+                    <Input
+                      value={studioName}
+                      onChange={(e) => setStudioName(e.target.value)}
+                      placeholder="e.g. Velocity Cue Sports Club"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Brand Accent Color
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={brandColor}
+                        onChange={(e) => setBrandColor(e.target.value)}
+                        className="h-10 w-12 rounded-xl bg-black/40 border border-white/10 p-1 cursor-pointer"
+                      />
+                      <Input
+                        value={brandColor}
+                        onChange={(e) => setBrandColor(e.target.value)}
+                        className="font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Studio Logo (Upload PNG/JPG or paste Image URL)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      value={logoUrl}
+                      onChange={(e) => setLogoUrl(e.target.value)}
+                      placeholder="https://... or upload logo image"
+                      className="flex-1 min-w-[200px]"
+                    />
+                    <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-white cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>{uploadingLogo ? "Uploading..." : "Upload Logo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadLogo}
+                        className="hidden"
+                      />
+                    </label>
+                    {logoUrl && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setLogoUrl("")}
+                        className="text-xs text-rose-400"
+                      >
+                        Reset
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {studioSlug && typeof window !== "undefined" && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-[11px]">
+                    <span className="text-cyan-200 truncate">
+                      Branded Customer Portal: <code className="text-white font-mono">{window.location.origin}/customer?studio={studioSlug}</code>
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => copyToClipboard(`${window.location.origin}/customer?studio=${studioSlug}`)}
+                      className="h-7 text-[11px] text-cyan-300 shrink-0 gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   Gaming Zone UPI VPA (For Dynamic QR Code Generation)

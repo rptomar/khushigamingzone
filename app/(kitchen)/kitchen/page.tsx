@@ -79,6 +79,13 @@ interface KitchenMenuItem {
 export default function KitchenPanelPage() {
   const { data, isLoading, mutate } = useLive<{
     serverTimeMs: number;
+    tenant?: {
+      id: string;
+      name: string;
+      slug: string;
+      logoUrl?: string | null;
+      brandColor?: string | null;
+    } | null;
     foodEnabled: boolean;
     orders: KitchenOrder[];
     menu: KitchenMenuItem[];
@@ -186,7 +193,13 @@ export default function KitchenPanelPage() {
     <div className="min-h-screen bg-[#07070B] text-slate-100 flex flex-col">
       <header className="sticky top-0 z-30 h-16 border-b border-white/[0.08] bg-[#0B0C12]/90 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <KhushiLogo size="sm" href="/kitchen" />
+          <KhushiLogo
+            size="sm"
+            href="/kitchen"
+            name={data?.tenant?.name}
+            logoUrl={data?.tenant?.logoUrl}
+            brandColor={data?.tenant?.brandColor}
+          />
           <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
             <ChefHat className="w-3.5 h-3.5" />
             Kitchen Display (KDS)

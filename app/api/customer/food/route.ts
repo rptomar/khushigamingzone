@@ -3,13 +3,14 @@ import crypto from "crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, customers, foodOrders, invoices, memberships, wallets } from "@/lib/db";
-import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
+import { getScopedDb, resolvePublicTenantId } from "@/lib/db/scoped";
 import { getPaymentProvider } from "@/lib/providers/payment";
 
 export const runtime = "nodejs";
 
 const homeFoodSchema = z.object({
+  studio: z.string().optional(),
+  tenantId: z.string().optional(),
   phone: z.string().optional(),
   vipCode: z.string().optional(),
   customerName: z.string().min(2, "Please enter your name").max(80),
@@ -43,7 +44,11 @@ export async function POST(req: NextRequest) {
     }
 
     const d = parsed.data;
-    const scoped = getScopedDb(DEFAULT_TENANT_ID);
+    const tenantId = await resolvePublicTenantId({
+      studio: d.studio,
+      tenantId: d.tenantId,
+    });
+    const scoped = getScopedDb(tenantId);
     const tenant = await scoped.getTenant();
     if (!tenant?.foodEnabled) {
       return NextResponse.json(
@@ -60,7 +65,7 @@ export async function POST(req: NextRequest) {
         const [c] = await db
           .select()
           .from(customers)
-          .where(and(eq(customers.tenantId, DEFAULT_TENANT_ID), eq(customers.id, vipMem.customerId)))
+          .where(and(eq(customers.tenantId, tenantId), eq(customers.id, vipMem.customerId)))
           .limit(1);
         if (c) customer = c;
       }
@@ -77,7 +82,7 @@ export async function POST(req: NextRequest) {
       const [existing] = await db
         .select()
         .from(customers)
-        .where(and(eq(customers.tenantId, DEFAULT_TENANT_ID), eq(customers.phone, cleanPhone)))
+        .where(and(eq(customers.tenantId, tenantId), eq(customers.phone, cleanPhone)))
         .limit(1);
 
       if (existing) {
@@ -88,7 +93,7 @@ export async function POST(req: NextRequest) {
           .insert(customers)
           .values({
             id: cid,
-            tenantId: DEFAULT_TENANT_ID,
+            tenantId,
             phone: cleanPhone,
             name: d.customerName.trim(),
             totalSpentPaise: 0,
@@ -98,7 +103,7 @@ export async function POST(req: NextRequest) {
         customer = inserted;
         await db
           .insert(wallets)
-          .values({ tenantId: DEFAULT_TENANT_ID, customerId: cid, balancePaise: 0 })
+          .values({ tenantId, customerId: cid, balancePaise: 0 })
           .onConflictDoNothing();
       }
     }
@@ -131,7 +136,7 @@ export async function POST(req: NextRequest) {
     const [{ count }] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(invoices)
-      .where(eq(invoices.tenantId, DEFAULT_TENANT_ID));
+      .where(eq(invoices.tenantId, tenantId));
 
     const invoiceId = crypto.randomUUID();
     let invoiceNo = "";
@@ -143,7 +148,7 @@ export async function POST(req: NextRequest) {
       try {
         await db.insert(invoices).values({
           id: invoiceId,
-          tenantId: DEFAULT_TENANT_ID,
+          tenantId,
           outletId,
           sessionId: null,
           customerId: customer.id,
@@ -173,7 +178,7 @@ export async function POST(req: NextRequest) {
     await db
       .update(foodOrders)
       .set({ invoiceId, updatedAt: now })
-      .where(and(eq(foodOrders.tenantId, DEFAULT_TENANT_ID), inArray(foodOrders.id, [order.id])));
+      .where(and(eq(foodOrders.tenantId, tenantId), inArray(foodOrders.id, [order.id])));
 
     let upiQrDataUrl: string | null = null;
     let upiDeepLink: string | null = null;
@@ -184,7 +189,7 @@ export async function POST(req: NextRequest) {
         invoiceNo,
         amountPaise: order.totalPaise,
         upiVpa: tenant.upiVpa || "ps07gaming@upi",
-        merchantName: tenant.name || "Ps07 Gaming Arena",
+        merchantName: tenant.name || "Gaming Studio",
         note: `Society Food ${order.kotNo}`,
       });
       upiQrDataUrl = qr.qrDataUrl;

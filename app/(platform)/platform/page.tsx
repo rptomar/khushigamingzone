@@ -51,6 +51,8 @@ export default function PlatformResellerPage() {
   // New Tenant Form State
   const [tenantName, setTenantName] = useState("");
   const [slug, setSlug] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [brandColor, setBrandColor] = useState("#8B5CF6");
   const [city, setCity] = useState("New Delhi");
   const [outletsCount, setOutletsCount] = useState(1);
   const [tablesCount, setTablesCount] = useState(6);
@@ -175,6 +177,8 @@ export default function PlatformResellerPage() {
         body: JSON.stringify({
           name: tenantName,
           slug: slug.toLowerCase().replace(/[^a-z0-9]/g, "-"),
+          logoUrl: logoUrl.trim() || undefined,
+          brandColor: brandColor.trim() || "#8B5CF6",
           city,
           outletsCount,
           tablesCount,
@@ -196,6 +200,8 @@ export default function PlatformResellerPage() {
       setOnboardModalOpen(false);
       setTenantName("");
       setSlug("");
+      setLogoUrl("");
+      setBrandColor("#8B5CF6");
       setOwnerEmail("");
       setOwnerPhone("");
       setFoodEnabled(true);
@@ -614,6 +620,39 @@ export default function PlatformResellerPage() {
                   Enterprise Arena (Unlimited tables & multi-outlet) — ₹8,999/month
                 </option>
               </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-slate-300 font-semibold block mb-1">
+                  Studio Logo URL (Optional)
+                </label>
+                <Input
+                  value={logoUrl}
+                  onChange={(e) => setLogoUrl(e.target.value)}
+                  placeholder="https://... (uses initials if empty)"
+                  className="bg-black/40 border-white/10 text-white h-9"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-300 font-semibold block mb-1">
+                  Studio Brand Color
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={brandColor}
+                    onChange={(e) => setBrandColor(e.target.value)}
+                    className="h-9 w-11 rounded-lg bg-black/40 border border-white/10 p-1 cursor-pointer"
+                  />
+                  <Input
+                    value={brandColor}
+                    onChange={(e) => setBrandColor(e.target.value)}
+                    className="bg-black/40 border-white/10 text-white font-mono h-9"
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

@@ -249,6 +249,8 @@ export async function GET(req: NextRequest) {
         id: t.id,
         name: t.name,
         slug: t.slug,
+        logoUrl: t.logoUrl || null,
+        brandColor: t.brandColor || "#8B5CF6",
         status: t.status,
         foodEnabled: t.foodEnabled,
         planName: isMaster
@@ -299,6 +301,8 @@ export async function POST(req: NextRequest) {
     const {
       name,
       slug,
+      logoUrl,
+      brandColor,
       tablesCount,
       planName,
       monthlyFeeRupees,
@@ -332,6 +336,8 @@ export async function POST(req: NextRequest) {
         resellerId: "reseller-kgz-001",
         name,
         slug: cleanSlug,
+        logoUrl: typeof logoUrl === "string" && logoUrl.trim() ? logoUrl.trim() : null,
+        brandColor: typeof brandColor === "string" && brandColor.trim() ? brandColor.trim() : "#8B5CF6",
         status: "active",
         planId: saasPlanId,
         upiVpa: `${cleanSlug}@upi`,

@@ -41,6 +41,7 @@ export async function GET(
         paired: false,
         canStaffSessionPair,
         tenantName: authCheck.tenantName,
+        tenant: authCheck.tenant,
         resource: resource
           ? { id: resource.id, name: resource.name, typeCode: resource.typeCode, status: "locked" }
           : null,
@@ -171,7 +172,16 @@ export async function GET(
     return NextResponse.json({
       paired: true,
       serverTimeMs: now.getTime(),
-      tenantName: tenant?.name || "Ps07 Gaming Arena",
+      tenantName: tenant?.name || authCheck.tenantName || "Gaming Studio",
+      tenant: tenant
+        ? {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            logoUrl: tenant.logoUrl,
+            brandColor: tenant.brandColor,
+          }
+        : authCheck.tenant,
       resource,
       session: activeSession,
       elapsedSeconds,

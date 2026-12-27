@@ -1,6 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getAuthSession } from "@/lib/auth/session";
+import { getScopedDb } from "@/lib/db/scoped";
 import { OwnerNavShell } from "@/components/owner/OwnerNavShell";
 
 export const dynamic = "force-dynamic";
@@ -25,5 +26,28 @@ export default async function OwnerLayout({
     redirect("/login?from=/owner");
   }
 
-  return <OwnerNavShell>{children}</OwnerNavShell>;
+  const scoped = getScopedDb(session.tenantId);
+  const [tenant, outlet] = await Promise.all([
+    scoped.getTenant().catch(() => null),
+    scoped.getDefaultOutlet().catch(() => null),
+  ]);
+
+  return (
+    <OwnerNavShell
+      tenant={
+        tenant
+          ? {
+              id: tenant.id,
+              name: tenant.name,
+              slug: tenant.slug,
+              logoUrl: tenant.logoUrl,
+              brandColor: tenant.brandColor,
+            }
+          : null
+      }
+      outletName={outlet?.name || null}
+    >
+      {children}
+    </OwnerNavShell>
+  );
 }

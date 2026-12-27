@@ -18,13 +18,14 @@ export async function GET() {
     // Run real-time break (10m) & unpaid invoice (30m) checks before loading dashboard alerts
     await scoped.checkBreakAndOverdueAnomalies();
 
-    const [resourceList, activeAlerts, activeMemberships] = await Promise.all([
+    const [resourceList, activeAlerts, activeMemberships, tenant] = await Promise.all([
       scoped.getResources(),
       scoped.getAlerts(false),
       db
         .select()
         .from(memberships)
         .where(and(eq(memberships.tenantId, tenantId), eq(memberships.status, "active"))),
+      scoped.getTenant(),
     ]);
 
     const now = new Date();
@@ -277,6 +278,7 @@ export async function GET() {
 
     return NextResponse.json({
       serverTimeMs: now.getTime(),
+      tenantName: tenant?.name || "Gaming Studio",
       revenueTodayPaise,
       revenueWeekPaise,
       revenueMonthPaise,

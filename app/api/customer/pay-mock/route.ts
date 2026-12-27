@@ -11,8 +11,7 @@ import {
   wallets,
   walletTransactions,
 } from "@/lib/db";
-import { generateVipCode, getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
+import { generateVipCode, getScopedDb, resolvePublicTenantId } from "@/lib/db/scoped";
 import { AVAILABLE_MEMBERSHIP_PLANS } from "@/lib/domain/pricing";
 import { formatPaise } from "@/lib/utils";
 import { z } from "zod";
@@ -20,6 +19,8 @@ import { z } from "zod";
 export const runtime = "nodejs";
 
 const payMockSchema = z.object({
+  studio: z.string().optional(),
+  tenantId: z.string().optional(),
   kind: z.enum(["booking", "vip_purchase", "vip_recharge", "wallet_topup", "food_order"]),
   bookingId: z.string().optional(),
   invoiceId: z.string().optional(),
@@ -41,6 +42,10 @@ export async function POST(req: Request) {
       );
     }
 
+    const tenantId = await resolvePublicTenantId({
+      studio: parsed.data.studio,
+      tenantId: parsed.data.tenantId,
+    });
     const now = new Date();
     const upiRef = `UPI-HOME-${crypto.randomInt(100000, 999999)}`;
 
@@ -49,7 +54,7 @@ export async function POST(req: Request) {
       if (!parsed.data.invoiceId) {
         return NextResponse.json({ error: "invoiceId is required" }, { status: 400 });
       }
-      const scoped = getScopedDb(DEFAULT_TENANT_ID);
+      const scoped = getScopedDb(tenantId);
       const settled = await scoped.markPaymentReceived({
         invoiceId: parsed.data.invoiceId,
         method: "upi",
@@ -82,7 +87,7 @@ export async function POST(req: Request) {
         })
         .where(
           and(
-            eq(bookings.tenantId, DEFAULT_TENANT_ID),
+            eq(bookings.tenantId, tenantId),
             eq(bookings.id, parsed.data.bookingId)
           )
         )
@@ -101,7 +106,7 @@ export async function POST(req: Request) {
         .where(eq(customers.id, updated.customerId));
 
       await db.insert(auditLog).values({
-        tenantId: DEFAULT_TENANT_ID,
+        tenantId,
         actorId: updated.customerId,
         actorName: "Customer Portal",
         actorRole: "customer",
@@ -137,7 +142,7 @@ export async function POST(req: Request) {
         .from(customers)
         .where(
           and(
-            eq(customers.tenantId, DEFAULT_TENANT_ID),
+            eq(customers.tenantId, tenantId),
             eq(customers.phone, normalizedPhone)
           )
         )
@@ -149,7 +154,7 @@ export async function POST(req: Request) {
           .insert(customers)
           .values({
             id: custId,
-            tenantId: DEFAULT_TENANT_ID,
+            tenantId,
             phone: normalizedPhone,
             name: parsed.data.customerName?.trim() || `Gamer ${normalizedPhone.slice(-4)}`,
             totalSpentPaise: amountPaise,
@@ -163,7 +168,7 @@ export async function POST(req: Request) {
         .select()
         .from(wallets)
         .where(
-          and(eq(wallets.tenantId, DEFAULT_TENANT_ID), eq(wallets.customerId, cust.id))
+          and(eq(wallets.tenantId, tenantId), eq(wallets.customerId, cust.id))
         )
         .limit(1);
 
@@ -171,7 +176,7 @@ export async function POST(req: Request) {
         const [insertedWallet] = await db
           .insert(wallets)
           .values({
-            tenantId: DEFAULT_TENANT_ID,
+            tenantId,
             customerId: cust.id,
             balancePaise: amountPaise,
             updatedAt: now,
@@ -192,7 +197,7 @@ export async function POST(req: Request) {
 
       if (wallet) {
         await db.insert(walletTransactions).values({
-          tenantId: DEFAULT_TENANT_ID,
+          tenantId,
           walletId: wallet.id,
           type: "credit",
           amountPaise,
@@ -218,8 +223,8 @@ export async function POST(req: Request) {
     await db
       .insert(pricingPlans)
       .values({
-        id: plan.id,
-        tenantId: DEFAULT_TENANT_ID,
+        id: `${plan.id}-${tenantId.slice(0, 8)}`,
+        tenantId,
         name: plan.name,
         type: "membership",
         ratePaise: plan.pricePaise,
@@ -236,7 +241,7 @@ export async function POST(req: Request) {
       if (!vipCode) {
         return NextResponse.json({ error: "VIP Unique ID required for recharge" }, { status: 400 });
       }
-      const scoped = getScopedDb(DEFAULT_TENANT_ID);
+      const scoped = getScopedDb(tenantId);
       const existing = await scoped.getMembershipByVipCode(vipCode);
       if (!existing) {
         return NextResponse.json({ error: `VIP Pass ${vipCode} not found` }, { status: 404 });
@@ -253,7 +258,7 @@ export async function POST(req: Request) {
           endsAt: newEndsAt,
           status: "active",
         })
-        .where(and(eq(memberships.tenantId, DEFAULT_TENANT_ID), eq(memberships.id, existing.id)))
+        .where(and(eq(memberships.tenantId, tenantId), eq(memberships.id, existing.id)))
         .returning();
 
       await db
@@ -265,7 +270,7 @@ export async function POST(req: Request) {
         .where(eq(customers.id, existing.customerId));
 
       await db.insert(auditLog).values({
-        tenantId: DEFAULT_TENANT_ID,
+        tenantId,
         actorId: existing.customerId,
         actorName: existing.customerName,
         actorRole: "customer",
@@ -299,7 +304,7 @@ export async function POST(req: Request) {
       .select()
       .from(customers)
       .where(
-        and(eq(customers.tenantId, DEFAULT_TENANT_ID), eq(customers.phone, normalizedPhone))
+        and(eq(customers.tenantId, tenantId), eq(customers.phone, normalizedPhone))
       )
       .limit(1);
 
@@ -309,7 +314,7 @@ export async function POST(req: Request) {
         .insert(customers)
         .values({
           id: custId,
-          tenantId: DEFAULT_TENANT_ID,
+          tenantId,
           phone: normalizedPhone,
           name: parsed.data.customerName?.trim() || `VIP Gamer ${normalizedPhone.slice(-4)}`,
           totalSpentPaise: plan.pricePaise,
@@ -319,7 +324,7 @@ export async function POST(req: Request) {
       customer = inserted;
       await db
         .insert(wallets)
-        .values({ tenantId: DEFAULT_TENANT_ID, customerId: custId, balancePaise: 0 })
+        .values({ tenantId, customerId: custId, balancePaise: 0 })
         .onConflictDoNothing();
     } else {
       await db
@@ -342,12 +347,13 @@ export async function POST(req: Request) {
       vipCode = generateVipCode();
     }
 
+    const planRowId = `${plan.id}-${tenantId.slice(0, 8)}`;
     const [createdMem] = await db
       .insert(memberships)
       .values({
-        tenantId: DEFAULT_TENANT_ID,
+        tenantId,
         customerId: customer.id,
-        planId: plan.id,
+        planId: planRowId,
         vipCode,
         name: plan.name,
         startsAt: now,
@@ -360,7 +366,7 @@ export async function POST(req: Request) {
       .returning();
 
     await db.insert(auditLog).values({
-      tenantId: DEFAULT_TENANT_ID,
+      tenantId,
       actorId: customer.id,
       actorName: customer.name,
       actorRole: "customer",

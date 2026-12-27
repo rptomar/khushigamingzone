@@ -21,11 +21,23 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 
+interface OwnerNavShellProps {
+  children: React.ReactNode;
+  tenant?: {
+    id: string;
+    name: string;
+    slug?: string;
+    logoUrl?: string | null;
+    brandColor?: string | null;
+  } | null;
+  outletName?: string | null;
+}
+
 export function OwnerNavShell({
   children,
-}: {
-  children: React.ReactNode;
-}) {
+  tenant,
+  outletName,
+}: OwnerNavShellProps) {
   const pathname = usePathname();
 
   const navItems = [
@@ -45,11 +57,17 @@ export function OwnerNavShell({
       <header className="sticky top-0 z-40 w-full border-b border-white/[0.08] bg-[#0E0E18]/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-8">
-            <KhushiLogo size="md" href="/owner" />
+            <KhushiLogo
+              size="md"
+              href="/owner"
+              name={tenant?.name}
+              logoUrl={tenant?.logoUrl}
+              brandColor={tenant?.brandColor}
+            />
 
             <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-slate-300">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span>Mall Outlet 1 (Nexus Mall)</span>
+              <span>{outletName || "Main Arena Branch"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </div>
           </div>

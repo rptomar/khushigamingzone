@@ -59,6 +59,7 @@ function defaultSlotLocal(): string {
 
 function CustomerPortalContent() {
   const searchParams = useSearchParams();
+  const studioSlug = (searchParams.get("studio") || searchParams.get("tenant") || "").trim();
   const initialVip = searchParams.get("vipCode") || "";
   const initialPhone = searchParams.get("phone") || "";
 
@@ -134,7 +135,10 @@ function CustomerPortalContent() {
   const fetchPortal = async (queryStr: string, silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const url = queryStr ? `/api/customer?${queryStr}` : "/api/customer";
+      const qs = new URLSearchParams(queryStr);
+      if (studioSlug && !qs.has("studio")) qs.set("studio", studioSlug);
+      const qsStr = qs.toString();
+      const url = qsStr ? `/api/customer?${qsStr}` : "/api/customer";
       const res = await fetch(url, { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) {
@@ -244,6 +248,8 @@ function CustomerPortalContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          studio: studioSlug || portalData?.tenant?.slug || undefined,
+          tenantId: portalData?.tenant?.id || undefined,
           phone: ph,
           customerName: bookingName || undefined,
           resourceId: selectedResourceId,
@@ -296,6 +302,8 @@ function CustomerPortalContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          studio: studioSlug || portalData?.tenant?.slug || undefined,
+          tenantId: portalData?.tenant?.id || undefined,
           action,
           phone: ph || undefined,
           vipCode: vipCode || undefined,
@@ -338,6 +346,8 @@ function CustomerPortalContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          studio: studioSlug || portalData?.tenant?.slug || undefined,
+          tenantId: portalData?.tenant?.id || undefined,
           kind: qrModal.kind,
           bookingId: qrModal.bookingId,
           invoiceId: qrModal.invoiceId,
@@ -437,6 +447,8 @@ function CustomerPortalContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          studio: studioSlug || portalData?.tenant?.slug || undefined,
+          tenantId: portalData?.tenant?.id || undefined,
           phone: ph || undefined,
           vipCode,
           customerName: bookingName || portalData?.customer?.name || "Society Resident",
@@ -661,7 +673,13 @@ function CustomerPortalContent() {
     <div className="min-h-screen bg-[#07070B] text-slate-100 flex flex-col font-[family-name:var(--font-sans)]">
       {/* Minimal Phone-Friendly Header */}
       <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0E0E18]/90 backdrop-blur-xl px-4 sm:px-6 h-14 flex items-center justify-between gap-2">
-        <KhushiLogo size="sm" href="/" />
+        <KhushiLogo
+          size="sm"
+          href={studioSlug ? `/customer?studio=${encodeURIComponent(studioSlug)}` : "/customer"}
+          name={portalData?.tenant?.name}
+          logoUrl={portalData?.tenant?.logoUrl}
+          brandColor={portalData?.tenant?.brandColor}
+        />
 
         <div className="flex items-center gap-2">
           {identified && (
@@ -690,7 +708,7 @@ function CustomerPortalContent() {
         {loading && !portalData ? (
           <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400 text-xs">
             <RefreshCw className="w-6 h-6 text-violet-400 animate-spin" />
-            <span>Loading Ps07 Gaming Arena...</span>
+            <span>Loading gaming studio...</span>
           </div>
         ) : activeFlow === "home" ? (
           /* HOME VIEW: NO UPPER CARD — CLEAN 4-CARD MENU FOR MOBILE & DESKTOP */
@@ -698,7 +716,7 @@ function CustomerPortalContent() {
             <div className="text-center space-y-1.5 pt-2">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold">
                 <Gamepad2 className="w-3.5 h-3.5" />
-                <span>Ps07 Gaming Arena</span>
+                <span>{portalData?.tenant?.name || "Gaming Studio"}</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                 What would you like to do?
@@ -1254,7 +1272,7 @@ function CustomerPortalContent() {
                       <span>Step 2: Delivery Address &amp; Checkout</span>
                     </h2>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Delivered to nearby residential societies around Ps07 Gaming Arena.
+                      Delivered to nearby residential societies around {portalData?.tenant?.name || "our studio"}.
                     </p>
                   </div>
 
@@ -1818,7 +1836,7 @@ export default function CustomerPortalPage() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-[#07070B] flex items-center justify-center text-slate-400 text-xs">
-          Loading Ps07 Customer Portal...
+          Loading Customer Portal...
         </div>
       }
     >

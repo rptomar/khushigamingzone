@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
-import { getScopedDb } from "@/lib/db/scoped";
+import { getScopedDb, resolvePublicTenantId } from "@/lib/db/scoped";
 import { AVAILABLE_MEMBERSHIP_PLANS } from "@/lib/domain/pricing";
 import { getPaymentProvider } from "@/lib/providers/payment";
 import { z } from "zod";
@@ -8,6 +7,8 @@ import { z } from "zod";
 export const runtime = "nodejs";
 
 const vipOrderSchema = z.object({
+  studio: z.string().optional(),
+  tenantId: z.string().optional(),
   action: z.enum(["purchase", "recharge", "wallet_topup"]),
   phone: z.string().optional(),
   vipCode: z.string().optional(),
@@ -27,7 +28,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const scoped = getScopedDb(DEFAULT_TENANT_ID);
+    const tenantId = await resolvePublicTenantId({
+      studio: parsed.data.studio,
+      tenantId: parsed.data.tenantId,
+    });
+    const scoped = getScopedDb(tenantId);
     const tenant = await scoped.getTenant();
 
     let amountPaise = 0;
@@ -83,7 +88,7 @@ export async function POST(req: Request) {
       invoiceNo: orderRef,
       amountPaise,
       upiVpa: tenant?.upiVpa || "ps07gaming@upi",
-      merchantName: tenant?.name || "Ps07 Gaming Arena",
+      merchantName: tenant?.name || "Gaming Studio",
       note: label,
     });
 

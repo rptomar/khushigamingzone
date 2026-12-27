@@ -53,6 +53,13 @@ export default function KioskPage() {
     paired?: boolean;
     canStaffSessionPair?: boolean;
     tenantName?: string;
+    tenant?: {
+      id: string;
+      name: string;
+      slug: string;
+      logoUrl?: string | null;
+      brandColor?: string | null;
+    } | null;
     serverTimeMs?: number;
     resource: any;
     session: any;
@@ -79,6 +86,9 @@ export default function KioskPage() {
   const session = data?.session;
   const invoice = data?.invoice;
   const upiQrDataUrl = data?.upiQrDataUrl;
+  const studioName = data?.tenant?.name || data?.tenantName || "Gaming Studio";
+  const studioLogoUrl = data?.tenant?.logoUrl || null;
+  const studioBrandColor = data?.tenant?.brandColor || null;
 
   // Local interactive flow states
   const [step, setStep] = useState<KioskStep>("idle");
@@ -475,7 +485,13 @@ export default function KioskPage() {
 
         <div className="relative z-10 w-full max-w-md space-y-6">
           <div className="flex flex-col items-center text-center space-y-2">
-            <KhushiLogo size="md" />
+            <KhushiLogo
+              size="md"
+              href=""
+              name={studioName}
+              logoUrl={studioLogoUrl}
+              brandColor={studioBrandColor}
+            />
             <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mt-2">
               <Lock className="w-7 h-7 text-amber-400" />
             </div>
@@ -627,7 +643,13 @@ export default function KioskPage() {
 
       {/* Top Kiosk Header */}
       <header className="relative z-20 flex items-center justify-between w-full">
-        <KhushiLogo size="md" />
+        <KhushiLogo
+          size="md"
+          href=""
+          name={studioName}
+          logoUrl={studioLogoUrl}
+          brandColor={studioBrandColor}
+        />
 
         <div className="flex items-center gap-3">
           {/* Subtle Live Connection Indicator */}
@@ -1198,7 +1220,7 @@ export default function KioskPage() {
                 Payment Successful!
               </h2>
               <p className="text-sm text-slate-300">
-                Thank you for playing at <span className="font-bold text-white">Ps07 Gaming Arena</span>.
+                Thank you for playing at <span className="font-bold text-white">{studioName}</span>.
               </p>
               <p className="text-xs text-slate-400">
                 Your official GST tax invoice has been sent to your WhatsApp.
@@ -1347,7 +1369,7 @@ export default function KioskPage() {
 
       {/* Bottom Kiosk Footer */}
       <footer className="relative z-20 flex items-center justify-between text-[11px] text-slate-500 w-full pt-4 border-t border-white/[0.06]">
-        <span>Ps07 Gaming Arena Kiosk OS</span>
+        <span>{studioName} Kiosk</span>
         <span className="font-mono">Device: {deviceToken}</span>
       </footer>
     </div>

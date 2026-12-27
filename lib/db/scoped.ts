@@ -90,6 +90,33 @@ export async function resolveDeviceByToken(plainToken: string) {
  * Resolves a device token AND verifies the browser holds a valid signed Kiosk Pairing cookie
  * matching the studio's current kioskPairingVersion.
  */
+export async function resolvePublicTenantId(params?: {
+  studio?: string | null;
+  tenantId?: string | null;
+}): Promise<string> {
+  const cleanId = params?.tenantId?.trim();
+  if (cleanId) {
+    const [row] = await db
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(eq(tenants.id, cleanId))
+      .limit(1);
+    if (row) return row.id;
+  }
+
+  const cleanSlug = params?.studio?.trim().toLowerCase();
+  if (cleanSlug) {
+    const [row] = await db
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(eq(tenants.slug, cleanSlug))
+      .limit(1);
+    if (row) return row.id;
+  }
+
+  return DEFAULT_TENANT_ID;
+}
+
 export async function resolveAuthorizedKioskDevice(plainToken: string) {
   const device = await resolveDeviceByToken(plainToken);
   if (!device) {
@@ -99,6 +126,9 @@ export async function resolveAuthorizedKioskDevice(plainToken: string) {
     .select({
       kioskPairingVersion: tenants.kioskPairingVersion,
       name: tenants.name,
+      slug: tenants.slug,
+      logoUrl: tenants.logoUrl,
+      brandColor: tenants.brandColor,
     })
     .from(tenants)
     .where(eq(tenants.id, device.tenantId))
@@ -110,10 +140,28 @@ export async function resolveAuthorizedKioskDevice(plainToken: string) {
     requiredPairingVersion: requiredVersion,
   });
 
+  const tenantBranding = {
+    id: device.tenantId,
+    name: tenantRow?.name || "Gaming Studio",
+    slug: tenantRow?.slug || "",
+    logoUrl: tenantRow?.logoUrl || null,
+    brandColor: tenantRow?.brandColor || "#8B5CF6",
+  };
+
   if (!authorized) {
-    return { status: "unpaired" as const, device, tenantName: tenantRow?.name || "Gaming Studio" };
+    return {
+      status: "unpaired" as const,
+      device,
+      tenantName: tenantBranding.name,
+      tenant: tenantBranding,
+    };
   }
-  return { status: "authorized" as const, device, tenantName: tenantRow?.name || "Gaming Studio" };
+  return {
+    status: "authorized" as const,
+    device,
+    tenantName: tenantBranding.name,
+    tenant: tenantBranding,
+  };
 }
 
 export interface ScopedResourceDTO {

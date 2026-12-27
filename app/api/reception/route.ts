@@ -208,6 +208,15 @@ export async function GET() {
 
     return NextResponse.json({
       serverTimeMs: now.getTime(),
+      tenant: tenant
+        ? {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            logoUrl: tenant.logoUrl,
+            brandColor: tenant.brandColor,
+          }
+        : null,
       foodEnabled,
       tables: tableCards,
       bookings: upcomingBookings,

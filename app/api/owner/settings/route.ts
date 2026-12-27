@@ -10,9 +10,12 @@ const updateSettingsSchema = z.union([
     action: z.literal("rotate_kiosk_pin"),
   }),
   z.object({
-    upiVpa: z.string().min(3).max(128),
+    name: z.string().min(2).max(255).optional(),
+    logoUrl: z.string().max(1_000_000).optional().nullable(),
+    brandColor: z.string().max(32).optional().nullable(),
+    upiVpa: z.string().min(3).max(128).optional(),
     gstin: z.string().max(32).optional().nullable(),
-    invoicePrefix: z.string().min(2).max(16),
+    invoicePrefix: z.string().min(2).max(16).optional(),
     gstRate: z.number().int().min(0).max(28).optional(),
   }),
 ]);
@@ -37,6 +40,8 @@ export async function GET() {
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
+        logoUrl: tenant.logoUrl || "",
+        brandColor: tenant.brandColor || "#8B5CF6",
         upiVpa: tenant.upiVpa || "ps07gaming@upi",
         gstin: tenant.gstin || "",
         gstRate: tenant.gstRate,
@@ -96,18 +101,26 @@ export async function PATCH(req: Request) {
     }
 
     const billData = parsed.data as {
-      upiVpa: string;
+      name?: string;
+      logoUrl?: string | null;
+      brandColor?: string | null;
+      upiVpa?: string;
       gstin?: string | null;
-      invoicePrefix: string;
+      invoicePrefix?: string;
       gstRate?: number;
     };
 
     const [updated] = await db
       .update(tenants)
       .set({
-        upiVpa: billData.upiVpa.trim(),
-        gstin: billData.gstin?.trim() || null,
-        invoicePrefix: billData.invoicePrefix.trim().toUpperCase(),
+        ...(billData.name !== undefined && billData.name.trim() ? { name: billData.name.trim() } : {}),
+        ...(billData.logoUrl !== undefined ? { logoUrl: billData.logoUrl?.trim() || null } : {}),
+        ...(billData.brandColor !== undefined ? { brandColor: billData.brandColor?.trim() || "#8B5CF6" } : {}),
+        ...(billData.upiVpa !== undefined ? { upiVpa: billData.upiVpa.trim() } : {}),
+        ...(billData.gstin !== undefined ? { gstin: billData.gstin?.trim() || null } : {}),
+        ...(billData.invoicePrefix !== undefined
+          ? { invoicePrefix: billData.invoicePrefix.trim().toUpperCase() }
+          : {}),
         ...(billData.gstRate !== undefined ? { gstRate: billData.gstRate } : {}),
         updatedAt: new Date(),
       })

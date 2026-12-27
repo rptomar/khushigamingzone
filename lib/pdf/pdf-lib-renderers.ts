@@ -34,7 +34,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`Invoice_${safePdfText(data.invoiceNo)}`);
   pdfDoc.setAuthor(safePdfText(data.tenantName));
-  pdfDoc.setCreator("Ps07 Gaming Arena OS");
+  pdfDoc.setCreator(safePdfText(data.tenantName));
 
   const page = pdfDoc.addPage([595.28, 841.89]); // A4 portrait
   const { width, height } = page.getSize();
@@ -413,7 +413,7 @@ export async function renderInvoicePdfBuffer(data: InvoicePdfData): Promise<Uint
     darkText
   );
   centerDraw(
-    "Electronically verified tax invoice generated directly by Ps07 Gaming Arena OS.",
+    `Electronically verified GST tax invoice issued by ${safePdfText(data.tenantName)}.`,
     footerY - 4,
     8,
     fontRegular,

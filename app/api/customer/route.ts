@@ -9,8 +9,7 @@ import {
   resources,
   wallets,
 } from "@/lib/db";
-import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
+import { getScopedDb, resolvePublicTenantId } from "@/lib/db/scoped";
 import { AVAILABLE_MEMBERSHIP_PLANS } from "@/lib/domain/pricing";
 
 export const runtime = "nodejs";
@@ -20,8 +19,12 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const rawPhone = searchParams.get("phone") || "";
     const rawVipCode = (searchParams.get("vipCode") || "").trim().toUpperCase();
+    const tenantId = await resolvePublicTenantId({
+      studio: searchParams.get("studio"),
+      tenantId: searchParams.get("tenantId"),
+    });
 
-    const scoped = getScopedDb(DEFAULT_TENANT_ID);
+    const scoped = getScopedDb(tenantId);
     const [tenant, resourceList] = await Promise.all([
       scoped.getTenant(),
       scoped.getResources(),
@@ -71,7 +74,7 @@ export async function GET(req: NextRequest) {
         .from(customers)
         .where(
           and(
-            eq(customers.tenantId, DEFAULT_TENANT_ID),
+            eq(customers.tenantId, tenantId),
             eq(customers.id, vipMem.customerId)
           )
         )
@@ -88,7 +91,7 @@ export async function GET(req: NextRequest) {
           .from(customers)
           .where(
             and(
-              eq(customers.tenantId, DEFAULT_TENANT_ID),
+              eq(customers.tenantId, tenantId),
               eq(customers.phone, normalizedPhone)
             )
           )
@@ -101,7 +104,7 @@ export async function GET(req: NextRequest) {
             .from(memberships)
             .where(
               and(
-                eq(memberships.tenantId, DEFAULT_TENANT_ID),
+                eq(memberships.tenantId, tenantId),
                 eq(memberships.customerId, cust.id),
                 eq(memberships.status, "active")
               )
@@ -139,7 +142,7 @@ export async function GET(req: NextRequest) {
         .from(wallets)
         .where(
           and(
-            eq(wallets.tenantId, DEFAULT_TENANT_ID),
+            eq(wallets.tenantId, tenantId),
             eq(wallets.customerId, customerProfile.id)
           )
         )
@@ -164,7 +167,7 @@ export async function GET(req: NextRequest) {
         .leftJoin(resources, eq(bookings.resourceId, resources.id))
         .where(
           and(
-            eq(bookings.tenantId, DEFAULT_TENANT_ID),
+            eq(bookings.tenantId, tenantId),
             eq(bookings.customerId, customerProfile.id)
           )
         )
@@ -190,7 +193,7 @@ export async function GET(req: NextRequest) {
         .from(invoices)
         .where(
           and(
-            eq(invoices.tenantId, DEFAULT_TENANT_ID),
+            eq(invoices.tenantId, tenantId),
             eq(invoices.customerId, customerProfile.id)
           )
         )
@@ -211,8 +214,11 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       tenant: {
-        id: tenant?.id || DEFAULT_TENANT_ID,
-        name: tenant?.name || "Ps07 Gaming Arena",
+        id: tenant?.id || tenantId,
+        name: tenant?.name || "Gaming Studio",
+        slug: tenant?.slug || "",
+        logoUrl: tenant?.logoUrl || null,
+        brandColor: tenant?.brandColor || "#8B5CF6",
         upiVpa: tenant?.upiVpa || "ps07gaming@upi",
         foodEnabled,
       },

@@ -49,6 +49,13 @@ export default function ReceptionBoardPage() {
   // Live short-polling (3s) for the real-time reception board
   const { data, mutate, isReconnecting } = useLive<{
     serverTimeMs?: number;
+    tenant?: {
+      id: string;
+      name: string;
+      slug: string;
+      logoUrl?: string | null;
+      brandColor?: string | null;
+    } | null;
     foodEnabled?: boolean;
     tables: any[];
     bookings?: any[];
@@ -369,7 +376,13 @@ export default function ReceptionBoardPage() {
       {/* Top Reception Bar */}
       <header className="sticky top-0 z-40 w-full border-b border-white/[0.08] bg-[#0E0E18]/90 backdrop-blur-xl px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-6">
-          <KhushiLogo size="md" href="/reception" />
+          <KhushiLogo
+            size="md"
+            href="/reception"
+            name={data?.tenant?.name}
+            logoUrl={data?.tenant?.logoUrl}
+            brandColor={data?.tenant?.brandColor}
+          />
           <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-xl bg-violet-600/10 border border-violet-500/20 text-xs text-violet-300 font-mono">
             <Tv className="w-3.5 h-3.5" />
             <span>Reception Desk Console</span>

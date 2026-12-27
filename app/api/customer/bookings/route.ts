@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, bookings, customers, wallets } from "@/lib/db";
-import { getScopedDb } from "@/lib/db/scoped";
-import { DEFAULT_TENANT_ID } from "@/lib/auth/session";
+import { getScopedDb, resolvePublicTenantId } from "@/lib/db/scoped";
 import { getPaymentProvider } from "@/lib/providers/payment";
 import { z } from "zod";
 
 export const runtime = "nodejs";
 
 const bookingSchema = z.object({
+  studio: z.string().optional(),
+  tenantId: z.string().optional(),
   phone: z.string().min(10).max(15),
   customerName: z.string().optional(),
   resourceId: z.string().min(1),
@@ -42,7 +43,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid slot date/time" }, { status: 400 });
     }
 
-    const scoped = getScopedDb(DEFAULT_TENANT_ID);
+    const tenantId = await resolvePublicTenantId({
+      studio: parsed.data.studio,
+      tenantId: parsed.data.tenantId,
+    });
+    const scoped = getScopedDb(tenantId);
     const [resource, tenant, outlet] = await Promise.all([
       scoped.getResourceById(parsed.data.resourceId),
       scoped.getTenant(),
@@ -66,7 +71,7 @@ export async function POST(req: Request) {
       .from(bookings)
       .where(
         and(
-          eq(bookings.tenantId, DEFAULT_TENANT_ID),
+          eq(bookings.tenantId, tenantId),
           eq(bookings.resourceId, resource.id),
           inArray(bookings.status, ["confirmed", "checked_in"])
         )
@@ -89,7 +94,7 @@ export async function POST(req: Request) {
       .from(customers)
       .where(
         and(
-          eq(customers.tenantId, DEFAULT_TENANT_ID),
+          eq(customers.tenantId, tenantId),
           eq(customers.phone, normalizedPhone)
         )
       )
@@ -101,7 +106,7 @@ export async function POST(req: Request) {
         .insert(customers)
         .values({
           id: custId,
-          tenantId: DEFAULT_TENANT_ID,
+          tenantId,
           phone: normalizedPhone,
           name: parsed.data.customerName?.trim() || `Gamer ${normalizedPhone.slice(-4)}`,
           totalSpentPaise: 0,
@@ -113,7 +118,7 @@ export async function POST(req: Request) {
       await db
         .insert(wallets)
         .values({
-          tenantId: DEFAULT_TENANT_ID,
+          tenantId,
           customerId: custId,
           balancePaise: 0,
         })
@@ -139,7 +144,7 @@ export async function POST(req: Request) {
       .insert(bookings)
       .values({
         id: bookingId,
-        tenantId: DEFAULT_TENANT_ID,
+        tenantId,
         outletId: outlet?.id || resource.outletId,
         resourceId: resource.id,
         customerId: customer.id,
@@ -159,7 +164,7 @@ export async function POST(req: Request) {
       invoiceNo: bookingCode,
       amountPaise: advancePaise,
       upiVpa: tenant?.upiVpa || "ps07gaming@upi",
-      merchantName: tenant?.name || "Ps07 Gaming Arena",
+      merchantName: tenant?.name || "Gaming Studio",
       note: `Advance Booking ${resource.name} (${bookingCode})`,
     });
 
