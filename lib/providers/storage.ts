@@ -66,57 +66,75 @@ export class CloudinaryStorageProvider implements IStorageProvider {
   private apiSecret: string;
 
   constructor() {
-    this.cloudName = env.CLOUDINARY_CLOUD_NAME;
-    this.apiKey = env.CLOUDINARY_API_KEY;
-    this.apiSecret = env.CLOUDINARY_API_SECRET;
+    this.cloudName = (process.env.CLOUDINARY_CLOUD_NAME || env.CLOUDINARY_CLOUD_NAME || "").trim();
+    this.apiKey = (process.env.CLOUDINARY_API_KEY || env.CLOUDINARY_API_KEY || "").trim();
+    this.apiSecret = (process.env.CLOUDINARY_API_SECRET || env.CLOUDINARY_API_SECRET || "").trim();
+  }
+
+  private hasRealCredentials(): boolean {
+    return Boolean(
+      this.cloudName &&
+        this.cloudName !== "demo" &&
+        this.apiKey &&
+        this.apiKey !== "123456789012345" &&
+        this.apiSecret &&
+        !this.apiSecret.startsWith("mock_")
+    );
   }
 
   async uploadBuffer(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
-    if (!this.apiSecret || this.apiSecret.startsWith("mock_")) {
+    if (!this.hasRealCredentials()) {
       const mock = new MockStorageProvider();
       return mock.uploadBuffer(buffer, options);
     }
 
-    try {
-      const timestamp = Math.round(new Date().getTime() / 1000);
-      const paramsToSign = `folder=${options.folder}&public_id=${options.filename}&timestamp=${timestamp}`;
-      const signature = crypto
-        .createHash("sha1")
-        .update(paramsToSign + this.apiSecret)
-        .digest("hex");
+    const timestamp = Math.round(Date.now() / 1000);
+    const cleanBaseName = options.filename
+      .replace(/\.[^/.]+$/, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 64) || "upload";
+    const publicId = `${cleanBaseName}_${timestamp}`;
+    const cleanFolder = options.folder.replace(/[^a-zA-Z0-9/_-]/g, "");
 
-      const formData = new FormData();
-      formData.append("file", new Blob([new Uint8Array(buffer)], { type: options.contentType || "application/pdf" }), options.filename);
-      formData.append("api_key", this.apiKey);
-      formData.append("timestamp", timestamp.toString());
-      formData.append("signature", signature);
-      formData.append("folder", options.folder);
-      formData.append("public_id", options.filename);
+    // Cloudinary requires alphabetical order of signed parameters
+    const paramsToSign = `folder=${cleanFolder}&public_id=${publicId}&timestamp=${timestamp}`;
+    const signature = crypto
+      .createHash("sha1")
+      .update(paramsToSign + this.apiSecret)
+      .digest("hex");
 
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${this.cloudName}/auto/upload`, {
-        method: "POST",
-        body: formData,
-      });
+    const formData = new FormData();
+    formData.append(
+      "file",
+      new Blob([new Uint8Array(buffer)], { type: options.contentType || "application/octet-stream" }),
+      options.filename
+    );
+    formData.append("api_key", this.apiKey);
+    formData.append("timestamp", timestamp.toString());
+    formData.append("signature", signature);
+    formData.append("folder", cleanFolder);
+    formData.append("public_id", publicId);
 
-      if (!res.ok) {
-        const err = await res.json();
-        console.warn("Cloudinary upload failed, falling back to mock:", err);
-        const mock = new MockStorageProvider();
-        return mock.uploadBuffer(buffer, options);
-      }
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${this.cloudName}/auto/upload`, {
+      method: "POST",
+      body: formData,
+    });
 
-      const data = await res.json();
-      return {
-        url: data.secure_url || data.url,
-        publicId: data.public_id,
-        format: data.format,
-        bytes: data.bytes,
-      };
-    } catch (err) {
-      console.error("Cloudinary upload exception:", err);
-      const mock = new MockStorageProvider();
-      return mock.uploadBuffer(buffer, options);
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const msg = errBody?.error?.message || `Cloudinary HTTP ${res.status}`;
+      console.error("Cloudinary upload rejected:", msg);
+      throw new Error(`Cloudinary upload failed: ${msg}`);
     }
+
+    const data = await res.json();
+    return {
+      url: data.secure_url || data.url,
+      publicId: data.public_id,
+      format: data.format,
+      bytes: data.bytes,
+    };
   }
 
   getSignedUploadParams(folder: string) {

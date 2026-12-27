@@ -37,6 +37,9 @@ function getEnv(): Env {
       OTP_PROVIDER: process.env.OTP_PROVIDER || "mock",
       WHATSAPP_PROVIDER: process.env.WHATSAPP_PROVIDER || "mock",
       PAYMENT_PROVIDER: process.env.PAYMENT_PROVIDER || "mock",
+      CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || "demo",
+      CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || "123456789012345",
+      CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || "mock_cloudinary_secret",
     });
   }
   return parsed.data;

@@ -95,7 +95,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "view:live_board",
     "manage:kitchen",
   ],
-  kitchen: ["manage:kitchen", "view:live_board"],
+  kitchen: ["manage:kitchen", "manage:food_menu", "view:live_board"],
   customer: ["customer:play"],
   device: ["kiosk:operate"],
 };

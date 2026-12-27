@@ -240,6 +240,7 @@ export interface FoodItemDTO {
   isVeg: boolean;
   inStock: boolean;
   prepMinutes: number;
+  imageUrl: string | null;
   description: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2061,6 +2062,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       isVeg?: boolean;
       inStock?: boolean;
       prepMinutes?: number;
+      imageUrl?: string | null;
       description?: string;
     }): Promise<FoodItemDTO> {
       const now = new Date();
@@ -2076,6 +2078,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
           isVeg: params.isVeg ?? true,
           inStock: params.inStock ?? true,
           prepMinutes: Math.max(1, Math.round(params.prepMinutes ?? 8)),
+          imageUrl: params.imageUrl?.trim() || null,
           description: params.description?.trim() || null,
           createdAt: now,
           updatedAt: now,
@@ -2099,6 +2102,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
         isVeg: boolean;
         inStock: boolean;
         prepMinutes: number;
+        imageUrl: string | null;
         description: string | null;
       }>
     ): Promise<FoodItemDTO | null> {
@@ -2110,6 +2114,7 @@ export function getScopedDb(tenantId: string = DEFAULT_TENANT_ID) {
       if (patch.isVeg !== undefined) updates.isVeg = patch.isVeg;
       if (patch.inStock !== undefined) updates.inStock = patch.inStock;
       if (patch.prepMinutes !== undefined) updates.prepMinutes = Math.max(1, Math.round(patch.prepMinutes));
+      if (patch.imageUrl !== undefined) updates.imageUrl = patch.imageUrl?.trim() || null;
       if (patch.description !== undefined) updates.description = patch.description;
 
       const [updated] = await db

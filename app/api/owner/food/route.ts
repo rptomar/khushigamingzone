@@ -11,6 +11,7 @@ const createFoodSchema = z.object({
   isVeg: z.boolean().default(true),
   inStock: z.boolean().default(true),
   prepMinutes: z.number().int().min(1).max(120).default(8),
+  imageUrl: z.string().max(1_000_000).optional().nullable(),
   description: z.string().max(300).optional(),
 });
 
@@ -23,6 +24,7 @@ const patchFoodSchema = z.object({
   isVeg: z.boolean().optional(),
   inStock: z.boolean().optional(),
   prepMinutes: z.number().int().min(1).max(120).optional(),
+  imageUrl: z.string().max(1_000_000).nullable().optional(),
   description: z.string().max(300).nullable().optional(),
 });
 

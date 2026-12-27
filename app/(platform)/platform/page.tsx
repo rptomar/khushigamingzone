@@ -27,6 +27,7 @@ import {
   UtensilsCrossed,
   KeyRound,
   Copy,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +53,7 @@ export default function PlatformResellerPage() {
   const [tenantName, setTenantName] = useState("");
   const [slug, setSlug] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [brandColor, setBrandColor] = useState("#8B5CF6");
   const [city, setCity] = useState("New Delhi");
   const [outletsCount, setOutletsCount] = useState(1);
@@ -159,6 +161,29 @@ export default function PlatformResellerPage() {
       setInspectModalOpen(false);
     } finally {
       setInspectLoading(false);
+    }
+  };
+
+  const handleUploadOnboardLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("folder", "logos");
+      const res = await fetch("/api/uploads", { method: "POST", body: form });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Logo upload failed");
+      if (json.url) {
+        setLogoUrl(json.url);
+        toast.success("Studio logo uploaded to Cloudinary!");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to upload logo");
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
     }
   };
 
@@ -622,17 +647,37 @@ export default function PlatformResellerPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-slate-300 font-semibold block mb-1">
-                  Studio Logo URL (Optional)
+                  Studio Logo (Upload to Cloudinary or Paste URL)
                 </label>
-                <Input
-                  value={logoUrl}
-                  onChange={(e) => setLogoUrl(e.target.value)}
-                  placeholder="https://... (uses initials if empty)"
-                  className="bg-black/40 border-white/10 text-white h-9"
-                />
+                <div className="flex items-center gap-2">
+                  {logoUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={logoUrl}
+                      alt="Studio Logo Preview"
+                      className="w-9 h-9 rounded-lg object-cover border border-white/15 shrink-0"
+                    />
+                  )}
+                  <Input
+                    value={logoUrl}
+                    onChange={(e) => setLogoUrl(e.target.value)}
+                    placeholder="https://... or upload logo"
+                    className="bg-black/40 border-white/10 text-white h-9 flex-1 min-w-0"
+                  />
+                  <label className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-bold cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingLogo ? "..." : "Upload"}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadOnboardLogo}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
 
               <div>

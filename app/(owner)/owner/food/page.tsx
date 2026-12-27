@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   ExternalLink,
+  Upload,
 } from "lucide-react";
 
 interface FoodItem {
@@ -28,6 +29,7 @@ interface FoodItem {
   isVeg: boolean;
   inStock: boolean;
   prepMinutes: number;
+  imageUrl: string | null;
   description: string | null;
 }
 
@@ -40,6 +42,7 @@ export default function OwnerFoodMenuPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<FoodItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingImg, setUploadingImg] = useState(false);
 
   const [form, setForm] = useState({
     name: "",
@@ -49,6 +52,7 @@ export default function OwnerFoodMenuPage() {
     isVeg: true,
     inStock: true,
     prepMinutes: "8",
+    imageUrl: "",
     description: "",
   });
 
@@ -80,6 +84,7 @@ export default function OwnerFoodMenuPage() {
       isVeg: true,
       inStock: true,
       prepMinutes: "8",
+      imageUrl: "",
       description: "",
     });
     setModalOpen(true);
@@ -95,9 +100,33 @@ export default function OwnerFoodMenuPage() {
       isVeg: item.isVeg,
       inStock: item.inStock,
       prepMinutes: String(item.prepMinutes),
+      imageUrl: item.imageUrl || "",
       description: item.description || "",
     });
     setModalOpen(true);
+  };
+
+  const handleUploadFoodImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "food-items");
+      const res = await fetch("/api/uploads", { method: "POST", body: fd });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Upload failed");
+      if (json.url) {
+        setForm((prev) => ({ ...prev, imageUrl: json.url }));
+        toast.success("Item image uploaded to Cloudinary!");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Image upload failed");
+    } finally {
+      setUploadingImg(false);
+      e.target.value = "";
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -119,6 +148,7 @@ export default function OwnerFoodMenuPage() {
         isVeg: form.isVeg,
         inStock: form.inStock,
         prepMinutes: Math.max(1, Number(form.prepMinutes) || 8),
+        imageUrl: form.imageUrl.trim() || null,
         description: form.description.trim() || undefined,
       };
       const res = await fetch("/api/owner/food", {
@@ -233,29 +263,45 @@ export default function OwnerFoodMenuPage() {
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/[0.06] text-slate-300">
-                    {item.category}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        item.isVeg
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-rose-500/15 text-rose-300"
-                      }`}
-                    >
-                      {item.isVeg ? "VEG" : "NON-VEG"}
-                    </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
-                      GST {item.gstRate}%
-                    </span>
+                <div className="flex items-start gap-3">
+                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
+                    {item.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.imageUrl}
+                        alt={item.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <UtensilsCrossed className="w-6 h-6 text-amber-400/60" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/[0.06] text-slate-300">
+                        {item.category}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            item.isVeg
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          {item.isVeg ? "VEG" : "NON-VEG"}
+                        </span>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
+                          GST {item.gstRate}%
+                        </span>
+                      </div>
+                    </div>
+                    <h3 className="text-base font-bold text-white mt-2 truncate">{item.name}</h3>
+                    {item.description && (
+                      <p className="text-xs text-slate-400 mt-1 line-clamp-2">{item.description}</p>
+                    )}
                   </div>
                 </div>
-                <h3 className="text-base font-bold text-white mt-2">{item.name}</h3>
-                {item.description && (
-                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">{item.description}</p>
-                )}
               </div>
 
               <div className="space-y-3 pt-2 border-t border-white/[0.06]">
@@ -395,6 +441,38 @@ export default function OwnerFoodMenuPage() {
                 />
                 Available In Stock
               </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Item Image (Upload to Cloudinary or Paste URL)
+              </label>
+              <div className="flex items-center gap-2">
+                {form.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={form.imageUrl}
+                    alt="Item Preview"
+                    className="w-11 h-11 rounded-xl object-cover border border-white/15 shrink-0"
+                  />
+                )}
+                <Input
+                  value={form.imageUrl}
+                  onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                  placeholder="https://... or upload dish photo"
+                  className="flex-1 min-w-0"
+                />
+                <label className="inline-flex items-center gap-1.5 px-3 h-10 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-bold text-amber-200 cursor-pointer shrink-0">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingImg ? "Uploading..." : "Upload"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadFoodImage}
+                    className="hidden"
+                  />
+                </label>
+              </div>
             </div>
 
             <div>

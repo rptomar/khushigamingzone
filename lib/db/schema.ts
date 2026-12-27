@@ -478,6 +478,7 @@ export const foodItems = pgTable("food_items", {
   isVeg: boolean("is_veg").default(true).notNull(),
   inStock: boolean("in_stock").default(true).notNull(),
   prepMinutes: integer("prep_minutes").default(8).notNull(),
+  imageUrl: text("image_url"),
   description: text("description"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

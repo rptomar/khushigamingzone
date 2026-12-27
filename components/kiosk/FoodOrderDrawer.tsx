@@ -27,6 +27,7 @@ export interface KioskFoodMenuItem {
   isVeg: boolean;
   inStock: boolean;
   prepMinutes: number;
+  imageUrl?: string | null;
   description: string | null;
 }
 
@@ -284,6 +285,19 @@ export function FoodOrderDrawer({
                         : "bg-white/[0.03] border-white/[0.08]"
                     }`}
                   >
+                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/[0.04] border border-white/[0.08] flex items-center justify-center shrink-0">
+                      {item.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <UtensilsCrossed className="w-6 h-6 text-amber-400/70" />
+                      )}
+                    </div>
+
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span
